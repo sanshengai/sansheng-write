@@ -1,10 +1,19 @@
 # 文章音乐（BGM / 主题曲）
 
-## 当前执行方式：MiniMax 网页手动生成
+## 当前执行方式：生成单 + 自动生成器（已配置时）或网页手动生成
 
-默认由作者在 MiniMax 网页生成中文人声主题曲。Lyria 自动通道目前暂停，直到作者明确要求恢复；不运行自动生成器，不为推进文章要求作者登录 Google Cloud、配置 ADC、项目或 API Key，也不改走 MiniMax API。暂停的是自动生成通道，主题曲本身仍是发布必需素材。
+无论哪条通道，Agent 都先完成可直接使用的 `MiniMax-主题曲生成单.md`（歌名、风格提示词、完整歌词三个 text 块）。主题曲本身是发布必需素材。
 
-Agent 必须先完成可直接使用的 `MiniMax-主题曲生成单.md`，再请求作者操作。不能只说“去生成一首歌”，也不能只给主题而缺完整歌词。模板见 `../templates/minimax-music-brief.template.md`。
+- **已配置自动生成器**（profile `music.command` 或环境变量 `SANSHENG_WRITE_MUSIC_COMMAND` 非空）：生成单写完后直接运行，不再请作者去网页操作：
+
+  ```bash
+  python "$SKILL/scripts/generate_article_bgm.py" "<文章目录>" --brief "<文章目录>/MiniMax-主题曲生成单.md"
+  ```
+
+  脚本把风格与歌词交给配置的命令，校验产物（非零退出、缺文件、过小或无法探测时长一律失败且不覆盖旧音频），用实测时长和 profile 里的 `provider/model/mode` 写 `_music-manifest.json`，落 `<歌名>.json` / `<歌名>-歌词.txt` 并插音频卡。封面仍由 `handoff-assets` 生成。生成器通常要数分钟，可与配图并行；失败时看命令自身输出排查，不改走付费接口。
+- **未配置**：由作者在 MiniMax 网页生成，按下文交付生成单后等待 MP3。不为推进文章要求作者登录 Google Cloud、配置 ADC、项目或 API Key，也不改走 MiniMax API。
+
+Lyria 自动通道仍暂停，直到作者明确要求恢复。不能只说“去生成一首歌”，也不能只给主题而缺完整歌词。模板见 `../templates/minimax-music-brief.template.md`。
 
 ### 1. 交付生成单
 

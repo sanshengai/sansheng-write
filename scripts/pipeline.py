@@ -173,7 +173,8 @@ STAGE_HINTS = {
     "bgm": (
         "读取 references/music.md；MiniMax-主题曲生成单.md（歌名、主题、风格、完整歌词、导出要求）应在定稿接管后\n"
         "  立即交付（作者生成音乐与配图并行），还没交付就马上补。\n"
-        "  默认由作者在 MiniMax 网页手动生成，等待 MP3；Lyria 暂停，不调用或要求配置 Google Cloud。\n"
+        "  profile 配了 music.command 时直接跑 generate_article_bgm.py <文章目录> --brief <生成单>（自动出歌+manifest+插卡）；\n"
+        "  未配置则由作者在 MiniMax 网页手动生成，等待 MP3；Lyria 暂停，不调用或要求配置 Google Cloud。\n"
         "  收到音频后核实实际来源；作者指定复用既有成品时保留原来源。\n"
         "  用 music_manifest.py create 绑定实际文件、provider/model/mode 与注册表引用。\n"
         "  已有 manifest 时先 verify --probe-duration；不得按文件名、时间戳或候选 MP3 猜来源。\n"

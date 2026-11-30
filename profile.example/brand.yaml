@@ -163,6 +163,23 @@ publish:
   # 相对路径命令的工作目录；也可用 SANSHENG_WRITE_WEBSITE_CWD 覆盖。
   website_cwd: ""
 
+# ============================================================================
+#  主题曲自动生成（可选，默认关闭）
+#  配了 command 后，BGM 阶段可直接运行：
+#    python scripts/generate_article_bgm.py "<文章目录>" --brief "<文章目录>/MiniMax-主题曲生成单.md"
+#  脚本从生成单读出歌名 / 风格提示词 / 歌词，调用你自备的生成器（本地显卡、云端 GPU、
+#  其他开源模型皆可），校验产物后写 _music-manifest.json 并插音频卡。
+#  命令占位符：{prompt_file} {lyrics_file} {output} {duration} {seed}
+#  也可用环境变量 SANSHENG_WRITE_MUSIC_COMMAND 覆盖。留空 = 维持网页手动生成。
+#  provider / model / mode 原样写进来源契约，请如实填写实际生成器。
+# ============================================================================
+music:
+  command: ""
+  provider: ""
+  model: ""
+  mode: ""
+  default_duration: 180
+
 # 人工检查点闸门（可选）：想在关键节点停下来人工确认、防前期出错导致全链返工，就打开这里。
 #   blueprint = 大纲 + 5 标题候选排序 + 开头候选一包交付后硬停等拍板（开头盲选并入此闸）
 #   draft     = 定稿（磨稿 + 双外审修复后）硬停等审读；之后配图→BGM→排版→草稿箱仍全自动

@@ -4,7 +4,10 @@
 ================================================
 为微信公众号文章生成 ~2-3 分钟【中文人声主题曲】（舒缓 · 空灵 · 柔美）。
 
-引擎：Google Lyria 3 Pro（`lyria-3-pro-preview`，自动写词），走 Vertex interactions API。
+引擎：
+    · command（推荐，profile `music.command` 配了即自动启用）：调用你自备的任意音乐生成器，
+      `--brief <主题曲生成单.md>` 读歌名/风格/歌词三块，产物校验后写 manifest 与音频卡。
+    · lyria3（暂停维护；未配置 command 时 auto 回落到此，保持历史行为）：Google Lyria 3 Pro（`lyria-3-pro-preview`），走 Vertex interactions API。
 
 🔴 端点/凭证三件事（错任一件都会得到误导性报错，2026-08-21 实测）：
     ① 端点是 `POST /v1beta1/projects/{P}/locations/global/interactions`，
@@ -584,6 +587,222 @@ def insert_audio_card(article_path: Path, style_name: str, song_name: str):
             print("  ⚠️  发布前请重新走排版管线（pipeline.py render-html + format_layout.py --all）。\n")
 
 
+# ============================================================
+# 🔌 外部命令引擎（profile `music.command`，宿主自备的任意音乐生成器）
+# ============================================================
+ENV_MUSIC_COMMAND = "SANSHENG_WRITE_MUSIC_COMMAND"
+DEFAULT_COMMAND_DURATION = 180.0
+COMMAND_PLACEHOLDERS = ("prompt_file", "lyrics_file", "output", "duration", "seed")
+
+
+def music_config() -> dict:
+    """profile brand.yaml 的 `music:` 段；未配置或读取失败返回 {}（可选模块默认关闭）。"""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from profile_config import brand as _brand
+        cfg = _brand().get("music") or {}
+        return cfg if isinstance(cfg, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def resolve_music_command(cli_value: "str | None", cfg: dict) -> str:
+    """外部音乐命令：CLI > 环境变量 > profile music.command；都没有返回空串。"""
+    for value in (cli_value, os.environ.get(ENV_MUSIC_COMMAND, ""), cfg.get("command", "")):
+        value = str(value or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def resolve_engine(requested: str, command: str) -> str:
+    """auto：配置了外部命令就走 command，否则保持历史 lyria3 行为。"""
+    if requested == "auto":
+        return "command" if command else "lyria3"
+    return requested
+
+
+_BRIEF_SECTION_RE = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
+_TEXT_FENCE_RE = re.compile(r"```text[ \t]*\n(.*?)\n```", re.DOTALL)
+
+
+def parse_music_brief(brief_path: Path) -> dict:
+    """从主题曲生成单读出三个独立 text 代码块：歌名 / 音乐风格提示词 / 歌词。
+
+    只认标题里含「歌名」「风格」「歌词」的二级小节下的第一个 ```text 块；
+    说明文字留在块外，不会混进提示词。缺块返回空串，由调用方决定是否拒绝。
+    """
+    text = Path(brief_path).read_text(encoding="utf-8")
+    heads = list(_BRIEF_SECTION_RE.finditer(text))
+    found = {"song_name": "", "prompt": "", "lyrics": ""}
+    for index, head in enumerate(heads):
+        end = heads[index + 1].start() if index + 1 < len(heads) else len(text)
+        fence = _TEXT_FENCE_RE.search(text, head.end(), end)
+        if not fence:
+            continue
+        title, body = head.group(1), fence.group(1).strip()
+        if "歌名" in title and not found["song_name"]:
+            found["song_name"] = body.splitlines()[0].strip() if body else ""
+        elif "歌词" in title and not found["lyrics"]:
+            found["lyrics"] = body
+        elif "风格" in title and not found["prompt"]:
+            found["prompt"] = body
+    return found
+
+
+def build_music_command(template: str, values: dict) -> list:
+    """把命令模板切成 argv 后逐段填占位符（路径含空格/中文也不会被二次切分）。"""
+    import shlex
+    argv = shlex.split(template, posix=(os.name != "nt"))
+    if not argv:
+        raise ValueError("music.command 为空")
+    filled = []
+    for token in argv:
+        try:
+            filled.append(token.format(**values))
+        except (KeyError, IndexError) as exc:
+            raise ValueError(
+                f"music.command 含未知占位符 {exc}；只支持 {{{'}/{'.join(COMMAND_PLACEHOLDERS)}}}"
+            ) from exc
+    return filled
+
+
+def generate_music_command(template: str, prompt: str, lyrics: str, output_path: Path,
+                           duration: float, seed: int, timeout: int = 7200) -> "dict | None":
+    """调用宿主配置的外部音乐生成命令；校验产物后原子替换，失败保留旧文件。"""
+    import subprocess
+    import tempfile
+
+    candidate = output_path.with_name(f"{output_path.stem}.next{output_path.suffix or '.mp3'}")
+    candidate.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="sansheng-music-") as td:
+        prompt_file = Path(td) / "prompt.txt"
+        lyrics_file = Path(td) / "lyrics.txt"
+        prompt_file.write_text(prompt, encoding="utf-8")
+        lyrics_file.write_text(lyrics, encoding="utf-8")
+        try:
+            argv = build_music_command(template, {
+                "prompt_file": str(prompt_file), "lyrics_file": str(lyrics_file),
+                "output": str(candidate), "duration": f"{duration:g}", "seed": str(seed),
+            })
+        except ValueError as exc:
+            print(f"  ❌ {exc}")
+            return None
+        print(f"  🚀 调用外部音乐命令：{Path(argv[0]).name} …（目标 {duration:g}s，可能需要数分钟）")
+        try:
+            result = subprocess.run(argv, timeout=timeout, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"  ❌ 外部音乐命令执行失败：{exc}")
+            candidate.unlink(missing_ok=True)
+            return None
+    try:
+        if result.returncode != 0:
+            print(f"  ❌ 外部音乐命令退出码 {result.returncode}，已保留原有音频不动。")
+            return None
+        if not candidate.is_file() or candidate.stat().st_size < 1024:
+            print("  ❌ 外部音乐命令未产出有效音频文件（缺失或过小）。")
+            return None
+        measured, probe_error = probe_audio_duration(candidate)
+        if not measured:
+            print(f"  ❌ 产物无法探测时长：{probe_error}")
+            return None
+        os.replace(candidate, output_path)
+    finally:
+        candidate.unlink(missing_ok=True)
+    print(f"  ✅ 生成成功！实测 {measured:.0f}s，已保存：{output_path.name}")
+    return {"music_duration": int(measured * 1000), "lyrics": lyrics, "caption": ""}
+
+
+def run_command_engine(args, cfg: dict, command: str) -> None:
+    """外部命令引擎全流程：生成单/文件取词 → 外部命令出歌 → 来源契约 → 插卡。"""
+    article_dir = Path(args.article_dir).resolve()
+    if not article_dir.is_dir():
+        print(f"❌ 错误：目录不存在: {article_dir}")
+        sys.exit(1)
+    article_file = find_article_file(article_dir)
+    meta_music = read_article_meta_music(article_dir)
+
+    brief = {"song_name": "", "prompt": "", "lyrics": ""}
+    brief_path = Path(args.brief).resolve() if args.brief else None
+    if brief_path is None:
+        default_brief = article_dir / "MiniMax-主题曲生成单.md"
+        brief_path = default_brief if default_brief.is_file() else None
+    if brief_path is not None:
+        if not brief_path.is_file():
+            print(f"❌ 生成单不存在：{brief_path}")
+            sys.exit(1)
+        brief = parse_music_brief(brief_path)
+    prompt = (Path(args.prompt_file).read_text(encoding="utf-8").strip()
+              if args.prompt_file else brief["prompt"])
+    lyrics = (Path(args.lyrics_file).read_text(encoding="utf-8").strip()
+              if args.lyrics_file else brief["lyrics"])
+    if not prompt or not lyrics:
+        print("❌ 外部命令引擎需要完整的「音乐风格提示词」与「歌词」：")
+        print("   传 --brief <主题曲生成单.md>（三个 text 代码块），或 --prompt-file + --lyrics-file。")
+        sys.exit(2)
+
+    song_name = (args.song_name or brief["song_name"] or meta_music.get("song_name")
+                 or article_title(article_file, article_dir)[:10] or "无名之歌")
+    style_key = args.style or meta_music.get("style")
+    if not style_key or style_key not in STYLE_POOL:
+        style_key = "ethereal_folk"
+    style_info = STYLE_POOL[style_key]
+    try:
+        duration = float(args.duration or cfg.get("default_duration") or DEFAULT_COMMAND_DURATION)
+    except (TypeError, ValueError):
+        duration = DEFAULT_COMMAND_DURATION
+    provider = str(cfg.get("provider") or "external-command").strip()
+    model = str(cfg.get("model") or "未提供").strip()
+    mode = str(cfg.get("mode") or "command").strip()
+
+    safe_song_name = re.sub(r'[\\/:*?"<>|]', '-', song_name)
+    output_path = Path(args.output).resolve() if args.output else article_dir / f"{safe_song_name}.mp3"
+    print("=" * 60)
+    print(f"🎵 公众号文章配乐生成器（外部命令引擎 · {provider} / {model}）")
+    print("=" * 60)
+    print(f"📄 文章: {article_file.name}")
+    print(f"🎵 歌名: {song_name}   🎧 输出: {output_path.name}   ⏱ 目标: {duration:g}s")
+    if brief_path is not None:
+        print(f"📝 生成单: {brief_path.name}")
+
+    extra = generate_music_command(command, prompt, lyrics, output_path, duration, args.seed)
+    if extra is None:
+        print("\n❌ 生成失败；原有音频（如有）保持不变。")
+        sys.exit(1)
+
+    duration_seconds = extra["music_duration"] / 1000
+    try:
+        manifest_path = write_music_manifest(
+            article_dir, output_path, title=song_name, duration_seconds=duration_seconds,
+            provider=provider, model=model, mode=mode,
+            registry_reference=args.registry_ref,
+            registry_entry=args.registry_entry or song_name,
+        )
+    except (OSError, ValueError) as exc:
+        print(f"❌ 无法写入主题曲来源契约：{exc}")
+        sys.exit(2)
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    meta = {
+        "article": str(article_file), "engine": "command",
+        "origin": {"provider": provider, "model": model, "mode": mode},
+        "brief": str(brief_path) if brief_path else "",
+        "style": style_key, "style_name": style_info["name"], "song_name": song_name,
+        "prompt": prompt, "lyrics": lyrics, "target_duration": duration, "seed": args.seed,
+        "output": str(output_path), "extra_info": extra, "generated_at": timestamp,
+        "music_manifest_required": True, "music_manifest": manifest_path.name,
+    }
+    output_path.with_suffix(".json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    lyrics_path = output_path.with_name(output_path.stem + "-歌词.txt")
+    lyrics_path.write_text(lyrics, encoding="utf-8")
+    print(f"  📋 元数据: {output_path.with_suffix('.json').name}   📝 歌词: {lyrics_path.name}")
+    print(f"  🔒 来源契约: {manifest_path.name}")
+    print("  ⏭️ 主题曲封面交给 handoff-assets（audio_covers.py）生成，本引擎不另调旧封面通道。")
+    insert_audio_card(article_file, style_info["name"], song_name)
+    print(f"\n📁 音频: {output_path}")
+
+
 def main():
     load_env()
 
@@ -626,7 +845,31 @@ def main():
         action="store_true",
         help="只生成主题曲与 AUDIO-CARD，不调用 Google 生成 bgm_cover.png",
     )
+    parser.add_argument("--engine", choices=["auto", "command", "lyria3"], default="auto",
+                        help="auto（默认）：profile 配了 music.command 或设了 "
+                             f"{ENV_MUSIC_COMMAND} 就走外部命令，否则沿用 lyria3")
+    parser.add_argument("--music-command", default=None,
+                        help="外部音乐命令模板（覆盖 profile music.command），占位符 "
+                             "{prompt_file} {lyrics_file} {output} {duration} {seed}")
+    parser.add_argument("--brief", default=None,
+                        help="主题曲生成单 .md：自动读取歌名 / 音乐风格提示词 / 歌词三个 text 代码块")
+    parser.add_argument("--prompt-file", default=None, help="外部命令引擎：音乐风格提示词文件（覆盖 brief）")
+    parser.add_argument("--lyrics-file", default=None, help="外部命令引擎：完整歌词文件（覆盖 brief）")
+    parser.add_argument("--duration", type=float, default=None,
+                        help=f"外部命令引擎：目标秒数（默认 profile music.default_duration，再兜底 {DEFAULT_COMMAND_DURATION:g}）")
+    parser.add_argument("--seed", type=int, default=42, help="外部命令引擎：随机种子")
     args = parser.parse_args()
+
+    cfg = music_config()
+    command = resolve_music_command(args.music_command, cfg)
+    engine = resolve_engine(args.engine, command)
+    if engine == "command":
+        if not command:
+            print("❌ --engine command 需要 music.command（profile）、"
+                  f"{ENV_MUSIC_COMMAND} 或 --music-command 之一。")
+            sys.exit(2)
+        run_command_engine(args, cfg, command)
+        return
 
     # 凭证解析：CLI > 环境变量 > gcloud ADC。BGM 是发布硬门，取不到就非零退出阻断。
     args.oauth_token = gcloud_access_token(args.oauth_token or "")
