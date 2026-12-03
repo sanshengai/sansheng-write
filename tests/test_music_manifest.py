@@ -94,3 +94,25 @@ def test_manifest_writer_refuses_audio_outside_article(tmp_path: Path):
         assert "越出文章目录" in str(exc)
     else:
         raise AssertionError("outside audio must be rejected")
+
+
+def test_check_web_audio_delivery_rejects_wav_fat_and_missing_faststart(tmp_path: Path):
+    from scripts.music_manifest import check_web_audio_delivery
+
+    assert check_web_audio_delivery(tmp_path / "missing.mp3")
+    raw_wav = tmp_path / "master.wav"
+    raw_wav.write_bytes(b"RIFF" + b"0" * 1000)
+    assert any("母版格式" in e for e in check_web_audio_delivery(raw_wav, duration_seconds=10.0))
+
+    fat_mp3 = tmp_path / "fat.mp3"
+    fat_mp3.write_bytes(b"0" * 400_000)  # 320 kbps for 10s
+    assert any("码率过高" in e for e in check_web_audio_delivery(fat_mp3, max_kbps=128.0, duration_seconds=10.0))
+
+    nofs_m4a = tmp_path / "nofs.m4a"
+    nofs_m4a.write_bytes(b"ftyp" + b"0" * 100_000)  # 80 kbps for 10s but no moov in head
+    assert any("+faststart" in e for e in check_web_audio_delivery(nofs_m4a, max_kbps=128.0, duration_seconds=10.0))
+
+    ok_m4a = tmp_path / "ok.m4a"
+    ok_m4a.write_bytes(b"ftyp____moov____mdat" + b"0" * 100_000)  # ~80 kbps with moov in head
+    assert check_web_audio_delivery(ok_m4a, max_kbps=128.0, duration_seconds=10.0) == []
+

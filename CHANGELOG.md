@@ -4,6 +4,14 @@
 
 ## [未发布]
 
+## [3.2.1] -- 2026-12-03
+
+补齐网站与 CDN 音频/图片流媒体交付轻量化规范，防止高码率音频与多 MB 原图直接进入对象存储公网分发。
+
+**改进**
+- `references/music.md` 与 `references/image-routing.md` 固化母版/分发版双轨分离要求：主题曲/配乐网页交付上限 `128 kbps` 立体声（`.m4a` 开启 `+faststart`），纯人声播客 `≤ 64 kbps` 单声道；同步独立网站时图片转 WebP/AVIF（内容图 ≤ 600 KB、封面 ≤ 350 KB），公众号草稿箱兼容行为不变。
+- `scripts/music_manifest.py` 新增可选流媒体交付校验函数 `check_web_audio_delivery()`（拒绝 WAV/FLAC、超码率音频与缺少 `+faststart` 的 `.m4a`），已有 `_music-manifest.json` 契约零改动。
+
 ## [3.2.0] -- 2026-11-30
 
 主题曲可以接入你自备的音乐生成器，写完生成单就能一条命令出歌，不必再手动去网页生成。

@@ -30,6 +30,47 @@ MUSIC_MANIFEST_FILE = "_music-manifest.json"
 MUSIC_MANIFEST_SCHEMA = 1
 THEME_LABEL = "主题曲"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+FORBIDDEN_WEB_AUDIO_EXTS = frozenset({".wav", ".flac", ".aif", ".aiff"})
+
+
+def check_web_audio_delivery(
+    audio_path: Path,
+    *,
+    max_kbps: float = 128.0,
+    duration_seconds: float | None = None,
+) -> list[str]:
+    """Validate that an audio file is suitable for web/CDN streaming delivery."""
+    path = Path(audio_path)
+    if not path.is_file() or path.stat().st_size == 0:
+        return [f"音频文件不存在或为空：{path}"]
+    ext = path.suffix.lower()
+    if ext in FORBIDDEN_WEB_AUDIO_EXTS:
+        return [f"未压缩母版格式 {ext} 不可直接用于网站/CDN 分发，请先转为 ≤ {int(max_kbps)} kbps AAC/MP3"]
+    dur = duration_seconds
+    if dur is None:
+        ffprobe = shutil.which("ffprobe")
+        if ffprobe:
+            proc = subprocess.run(
+                [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nk=1:nw=1", str(path)],
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                try:
+                    dur = float(proc.stdout.strip())
+                except ValueError:
+                    dur = None
+    if dur is None or dur <= 0:
+        return [f"无法探测音频时长：{path}"]
+    kbps = (path.stat().st_size * 8.0 / 1000.0) / dur
+    errors: list[str] = []
+    if kbps > max_kbps + 8.0:
+        errors.append(f"音频平均码率过高（{kbps:.1f} kbps > 上限 {max_kbps:.0f} kbps），请压缩后再上云分发")
+    if ext == ".m4a":
+        head = path.read_bytes()[:65536]
+        if b"moov" not in head:
+            errors.append("M4A 音频未开启 +faststart（前 64 KB 未见 moov），请加 -movflags +faststart 封装")
+    return errors
 
 
 def _configure_stdio() -> None:

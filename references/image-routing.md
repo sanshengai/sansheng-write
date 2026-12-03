@@ -205,3 +205,7 @@ QA 必须逐图确认 `style_contract_match` 与 `brand_palette_match`；封面�
 一律拒绝。
 
 Markdown QA 清单不具发布授权效力。
+
+## 独立网站 / CDN 交付轻量化
+
+- 公众号草稿箱链路沿用 PNG/JPG 原稿确保微信媒体 API 兼容；同步到独立网站或 CDN 分发时，归档 PNG 原图留本地/冷存，网页交付版通过 `sansheng-image` 转为 **WebP（q80–85）或 AVIF**（内容图 ≤ 600 KB、封面图 ≤ 350 KB），严禁把多 MB PNG 原图直接传进对象存储公网桶。

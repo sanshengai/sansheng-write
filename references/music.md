@@ -254,6 +254,14 @@ python "$SKILL/scripts/pipeline.py" --dir "<文章目录>" handoff-assets
 - 排版顺序为导读 → 主题曲 → 播客 → 正文。
 - 作者在微信后台插入两份实际音频、移除占位文字，保存后自动完成官方回读检查，不再要求确认试听。
 
+### 网站与 CDN 分发音频规格（流媒体秒开与流量控制）
+
+- **母版与分发版分离**：无损 `.wav` / `.flac` 仅作本地或冷存归档母版，严禁直接挂站或上传对象存储公网分发。
+- **推荐编码参数**：
+  - 主题曲与立体声配乐：AAC-LC `.m4a`（带 `-movflags +faststart`）或 `.mp3`，**≤ 128 kbps 立体声**（44.1 / 48 kHz）。
+  - 纯人声播客：AAC-LC / MP3，**≤ 64 kbps 单声道**（人声清晰度无损且体积减半）。
+- **缓存与秒开**：公网外置音频优先使用带内容指纹的文件名配长期 `Cache-Control: public, max-age=31536000, immutable`；上传前可用 `music_manifest.check_web_audio_delivery()` 核验码率与格式。
+
 ## 暂停通道的维护资料
 
 只有作者明确要求恢复或排查 Lyria 时才读 `music-lyria-paused.md`。保留历史实现和脚本便于未来恢复，不把它列为当前默认步骤。
