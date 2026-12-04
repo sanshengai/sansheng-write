@@ -2,7 +2,7 @@
 name: sansheng-write
 description: 写、改、润色或排版中文长文与公众号文章，或按篇转成小红书/微博图文与 X 长文。普通短回复或代码文档不触发；AI 课用 sandy-class，视频用 sansheng-video。
 metadata:
-  version: "3.2.1"          # 与 GitHub Release 共用同一 SemVer；由 release.py 自动同步
+  version: "3.3.0"          # 与 GitHub Release 共用同一 SemVer；由 release.py 自动同步
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, mcp__anysearch__search, mcp__doubao_search__web_search, mcp__tavily__tavily_search, WebSearch, WebFetch, Agent, TodoWrite]
 ---
 
