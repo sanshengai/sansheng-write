@@ -7,6 +7,13 @@ from scripts import audio_covers as covers
 from scripts.article_paths import process_file
 
 
+@pytest.fixture(autouse=True)
+def _no_host_cover_command(monkeypatch):
+    """本机 profile 可能配了 music.cover_command；测试默认一律不走外部封面命令，专项用例显式配置。"""
+    monkeypatch.delenv(covers.ENV_MUSIC_COVER_COMMAND, raising=False)
+    monkeypatch.setattr(covers, "music_cover_config", lambda: {})
+
+
 def article(tmp_path, name="106-Jev入门与应用"):
     root = tmp_path / name
     root.mkdir()
@@ -80,7 +87,8 @@ def test_icon_prompts_have_one_subject_palette_and_no_text(tmp_path, monkeypatch
     assert len(prompts) == 2
     theme, podcast_prompt = prompts
     assert "Jev 的选择题" in theme and "三个托盘摆在面前" in theme and "正落向中间那个" in theme
-    assert "deep navy" in theme and "aqua cyan" in theme and covers.RENDERS["sculpted"] in theme
+    assert "deep navy" in theme and "aqua cyan" in theme and covers.RENDERS["editorial"] in theme
+    assert "full-bleed" in theme and "phone lock screen" in theme
     assert "分拣架" in podcast_prompt and "warm amber" in podcast_prompt and covers.RENDERS["flat"] in podcast_prompt
     assert theme != podcast_prompt
     assert "Strictly no text" in theme and 'ONLY legible characters in the whole image are "J"' in podcast_prompt
@@ -400,3 +408,116 @@ def test_stylebook_route_failure_is_reported_not_swallowed(tmp_path, monkeypatch
     monkeypatch.setattr(covers, "_stylebook_root", lambda: sb)
     ready, errors = covers.ensure_audio_covers(root)
     assert not ready and any("quota" in e for e in errors)
+
+
+def test_explicit_sculpted_render_remains_supported(tmp_path, monkeypatch):
+    root = article(tmp_path)
+    data = plan(root)
+    data["theme_cover"]["render"] = "sculpted"
+    process_file(root, covers.COVER_PLAN, for_write=True).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    prompts = renderer(monkeypatch)
+    ready, errors = covers.ensure_audio_covers(root)
+    assert not errors and len(ready) == 1
+    assert covers.RENDERS["sculpted"] in prompts[0]
+    assert "design it like an app icon" in prompts[0]
+
+
+# ---------- 外部封面命令插槽（profile music.cover_command / 环境变量 / CLI） ----------
+
+def test_cover_command_generates_theme_cover_without_default_renderer_or_blind_match(tmp_path, monkeypatch):
+    import sys
+
+    root = article(tmp_path)
+    plan(root)
+    captured = tmp_path / "captured.json"
+    helper = tmp_path / "fake cover gen.py"
+    helper.write_text(
+        "import json, sys\nfrom pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        "payload = {args[i]: args[i+1] for i in range(0, len(args), 2)}\n"
+        f"Path({str(captured)!r}).write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')\n"
+        "Path(payload['--out']).write_bytes(b'PNG-EDITORIAL-COVER')\n",
+        encoding="utf-8",
+    )
+    cmd_tpl = f'"{sys.executable}" "{helper}" --stage {{stage}} --motif {{motif}} --palette {{palette}} --song {{song}} --title {{title}} --out {{output}}'
+    monkeypatch.setattr(covers, "music_cover_config", lambda: {"cover_command": cmd_tpl})
+    # 不配 stylebook 也不配旧渲染器：外部命令接管唯一待出阶段时不得依赖默认渲染链。
+    monkeypatch.setattr(covers, "_stylebook_root", lambda: None)
+    monkeypatch.setattr(covers, "resolve_renderer_command", lambda: (_ for _ in ()).throw(AssertionError("default renderer called")))
+    blind_calls = []
+    monkeypatch.setattr(covers, "run_blind_match", lambda *a, **kw: blind_calls.append(1) or {"status": "pass", "errors": [], "warnings": []})
+
+    ready, errors = covers.ensure_audio_covers(root)
+    assert not errors and ready == [root / covers.THEME_COVER]
+    assert ready[0].read_bytes() == b"PNG-EDITORIAL-COVER"
+    assert blind_calls == []  # 外部封面命令默认不跑 46px 图标盲配
+    got = json.loads(captured.read_text(encoding="utf-8"))
+    assert got["--stage"] == "theme_cover"
+    assert got["--palette"] == "ocean"
+    assert got["--song"] == "Jev 的选择题"
+    assert got["--title"] == "Jev 处理小判断"
+    assert "三个空托盘" in got["--motif"]
+    log_text = (root / covers.GEN_LOG).read_text(encoding="utf-8")
+    assert '"renderer": "external-cover-command"' in log_text
+
+
+def test_cover_command_env_overrides_profile_and_failure_preserves_existing_cover(tmp_path, monkeypatch):
+    import sys
+
+    root = article(tmp_path)
+    plan(root)
+    existing = root / covers.THEME_COVER
+    existing.write_bytes(b"original-good-cover")
+    bad_script = tmp_path / "fail_cover.py"
+    bad_script.write_text("import sys\nsys.stderr.write('boom')\nsys.exit(3)\n", encoding="utf-8")
+    monkeypatch.setattr(covers, "music_cover_config", lambda: {"cover_command": "unused"})
+    monkeypatch.setenv(covers.ENV_MUSIC_COVER_COMMAND, f'"{sys.executable}" "{bad_script}" --out {{output}}')
+
+    ready, errors = covers.ensure_audio_covers(root, force=True)
+    assert not ready and any("exit=3" in e and "boom" in e for e in errors)
+    assert existing.read_bytes() == b"original-good-cover"
+    assert not (root / "音乐封面.next.png").exists()
+
+
+def test_cover_command_rejects_missing_or_empty_output_and_unknown_placeholder(tmp_path, monkeypatch):
+    import sys
+
+    root = article(tmp_path)
+    plan(root)
+    noop = tmp_path / "noop.py"
+    noop.write_text("from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(b'')\n", encoding="utf-8")
+    monkeypatch.setenv(covers.ENV_MUSIC_COVER_COMMAND, f'"{sys.executable}" "{noop}" {{output}}')
+    ready, errors = covers.ensure_audio_covers(root)
+    assert not ready and any("缺失或为空" in e for e in errors)
+
+    monkeypatch.setenv(covers.ENV_MUSIC_COVER_COMMAND, f'"{sys.executable}" "{noop}" {{unknown_field}}')
+    ready2, errors2 = covers.ensure_audio_covers(root)
+    assert not ready2 and any("未知占位符" in e for e in errors2)
+
+
+def test_cover_command_only_handles_theme_by_default_while_podcast_keeps_default_route(tmp_path, monkeypatch):
+    import sys
+
+    root = article(tmp_path)
+    plan(root)
+    podcast = root / covers.PODCAST_MANIFEST
+    podcast.parent.mkdir(parents=True)
+    podcast.write_text("{}")
+    helper = tmp_path / "ok_cover.py"
+    helper.write_text("from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(b'EXT-THEME')\n", encoding="utf-8")
+    prompts = renderer(monkeypatch)
+    monkeypatch.setattr(covers, "music_cover_config", lambda: {
+        "cover_command": f'"{sys.executable}" "{helper}" {{output}}',
+    })
+    blind_stages = []
+    monkeypatch.setattr(
+        covers, "run_blind_match",
+        lambda _d, stage_paths, **_kw: blind_stages.append(set(stage_paths)) or {"status": "pass", "errors": [], "warnings": []},
+    )
+
+    ready, errors = covers.ensure_audio_covers(root)
+    assert not errors and len(ready) == 2
+    assert (root / covers.THEME_COVER).read_bytes() == b"EXT-THEME"
+    assert (root / covers.PODCAST_COVER).read_bytes() == b"test-render-output"
+    assert len(prompts) == 1  # 只有 podcast_cover 走默认渲染链
+    assert blind_stages == [{"podcast_cover"}]  # 只有非外部命令生成的阶段跑图标盲配

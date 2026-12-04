@@ -4,6 +4,17 @@
 
 ## [未发布]
 
+音频封面升级为默认无字编辑版画纸感风格，并支持在 profile 里配置外部封面生成命令，开箱即用与自定义管线两端兼顾。
+
+**新增**
+- **外部封面命令插槽**：profile `music:` 段新增可选 `cover_command`（也可用 `SANSHENG_WRITE_MUSIC_COVER_COMMAND` 或 `--cover-command` 覆盖），占位符支持 `{stage}` `{output}` `{title}` `{song}` `{motif}` `{palette}` `{prompt_file}`。配置后 `audio_covers.py` 与 `handoff-assets` 自动调用自定义命令生成主题曲封面，产物原子落盘，非零退出、缺失或空文件一律报错且保留旧图、不静默回落其他通道；可通过 `music.cover_stages` 扩展到播客封面，或通过 `music.cover_blind_match` 选择是否附加 46 px 盲配。
+
+**改进**
+- **默认无字编辑版画风格（`editorial`）**：`audio_covers.py` 新增 `editorial` 渲染质感并设为默认--1:1 满幅无边框、细腻纸纹与哑光版画质感、单一诗意意象、大片留白，兼顾小尺寸缩略图与手机锁屏虚化底纹。
+
+**兼容**
+- 未配置 `music.cover_command` 时行为静默不变，走原有生图链；`sculpted` / `papercut` / `flat` / `painted` 与 schema 3 `_audio-cover-plan.json` 完整保留。
+
 ## [3.2.1] -- 2026-12-03
 
 补齐网站与 CDN 音频/图片流媒体交付轻量化规范，防止高码率音频与多 MB 原图直接进入对象存储公网分发。

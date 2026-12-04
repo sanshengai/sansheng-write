@@ -34,6 +34,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -83,6 +84,11 @@ LOCK_BUSY_MARK = "lock_busy"
 LOCK_RETRY_LIMIT = 12
 LOCK_RETRY_SECONDS = 60
 
+# 可选外部封面命令插槽（profile `music.cover_command` 或环境变量覆盖，默认关闭）
+ENV_MUSIC_COVER_COMMAND = "SANSHENG_WRITE_MUSIC_COVER_COMMAND"
+COVER_COMMAND_PLACEHOLDERS = ("stage", "output", "title", "song", "motif", "palette", "prompt_file")
+DEFAULT_COVER_STAGES = ("theme_cover",)
+
 # 调色板：全部深底，只有一个强调色。名字进规划文件，描述进 prompt。
 PALETTES: dict[str, dict[str, str]] = {
     "ink":   {"bg": "near-black indigo (#0F1524)", "accent": "cool silver-white"},
@@ -94,14 +100,19 @@ PALETTES: dict[str, dict[str, str]] = {
     "slate": {"bg": "cold graphite (#15181C)", "accent": "mustard yellow"},
     "sand":  {"bg": "dark olive-brown (#1C1A10)", "accent": "cream gold"},
 }
-# 渲染质感：可选，默认 sculpted；同一篇两张可不同，用来再拉开区别。
+# 渲染质感：可选，默认 editorial（无字编辑版画 / 哑光纸感插画）；旧 sculpted / papercut / flat / painted 保留兼容。
 RENDERS: dict[str, str] = {
+    "editorial": (
+        "minimalist modern editorial print illustration with subtle fine paper grain and soft matte "
+        "gouache-risograph texture, full-bleed edge-to-edge composition, zero border or frame, "
+        "generous calm negative space, low-to-medium muted editorial saturation"
+    ),
     "sculpted": "a matte sculpted object with soft studio lighting, like a premium app icon",
     "papercut": "layered paper cut-out with soft drop shadows between the layers",
     "flat":     "flat vector illustration, two or three tones, crisp edges, no gradients inside shapes",
     "painted":  "thick gouache brushwork on a plain ground, edges soft but the mass unmistakable",
 }
-DEFAULT_RENDER = "sculpted"
+DEFAULT_RENDER = "editorial"
 # 缩略图里认不出来、又被前几篇反复用烂的通用道具；只有歌词 / 正文依据里真出现了才允许。
 GENERIC_PROPS = ("窗", "台灯", "灯", "书桌", "桌", "书本", "书页", "书架", "河", "船", "日落", "夕阳", "落日",
                  "耳机", "麦克风", "话筒", "咖啡", "茶杯", "云朵", "星空", "月亮")
@@ -320,7 +331,8 @@ def _theme_title(article_dir: Path) -> str:
 
 def _icon_rules(plan: dict) -> str:
     palette = PALETTES[plan["palette"]]
-    render = RENDERS[plan.get("render", DEFAULT_RENDER)]
+    render_key = plan.get("render", DEFAULT_RENDER)
+    render = RENDERS[render_key]
     glyph = str(plan.get("glyph") or "").strip()
     identity = plan.get("identity") or {}
     if glyph:
@@ -333,6 +345,21 @@ def _icon_rules(plan: dict) -> str:
         text_rule = (
             "Strictly no text of any kind: no letters, numerals, titles, lyrics, logos, labels, watermarks, "
             "signatures or UI elements.\n"
+        )
+    if render_key == "editorial":
+        return (
+            f"Identity: a viewer who sees the title next to this cover must think of \"{identity.get('anchor', '')}\" "
+            f"at once ({identity.get('route', '')}: {identity.get('reason', '')}). Evoke public colours and basic "
+            "shapes if needed, but never reproduce a real company logo.\n"
+            f"ONE subject only (a tight pair counts as one when the anchor names two things): {plan['subject']}\n"
+            "Composition: full-bleed edge-to-edge editorial print with generous calm negative space and zero border "
+            "or frame; the single poetic subject stays cleanly inside the frame with nothing cropped awkwardly. "
+            "No close-up human faces, busy rooms, cluttered landscapes, secondary props, particles or decorative borders.\n"
+            f"Background: subtle fine matte paper field tinted in {palette['bg']} with gentle tonal transition.\n"
+            f"Light and colour: restrained low-to-medium editorial saturation anchored by {palette['accent']} against "
+            f"{palette['bg']}; clean unmistakable large colour planes and silhouette legible even at 64 pixels "
+            "and graceful when softly blurred on a phone lock screen.\n"
+            f"Rendering: {render}.\n" + text_rule
         )
     return (
         f"Identity: a viewer who sees the title next to this icon must think of \"{identity.get('anchor', '')}\" "
@@ -351,21 +378,42 @@ def _icon_rules(plan: dict) -> str:
 
 
 def build_theme_cover_prompt(song_title: str, digest: str, *, article_title: str, plan: dict) -> str:
+    if plan.get("render", DEFAULT_RENDER) == "editorial":
+        lead = (
+            f'Square 1:1 album cover art for the Mandarin song "{song_title}" (from the article "{article_title}"). '
+            "Design it as a calm, full-bleed minimalist editorial print illustration: one poetic visual subject, "
+            "unmistakable silhouette even at 46–66 pixels, graceful on both light and dark players and when "
+            "softly blurred on a phone lock screen.\n"
+        )
+    else:
+        lead = (
+            f'Square 1:1 cover artwork for the Mandarin song "{song_title}" (from the article "{article_title}"). '
+            "It is shown as a 46–66 pixel icon in a music player, so design it like an app icon: one bold "
+            "silhouette, one colour, no words.\n"
+        )
     return (
-        f'Square 1:1 cover artwork for the Mandarin song "{song_title}" (from the article "{article_title}"). '
-        "It is shown as a 46–66 pixel icon in a music player, so design it like an app icon: one bold "
-        "silhouette, one colour, no words.\n"
-        f"What the subject stands for: the lyric \"{plan['lyric_anchor']}\"; article evidence: "
+        lead
+        + f"What the subject stands for: the lyric \"{plan['lyric_anchor']}\"; article evidence: "
         f"\"{plan['article_anchor']}\"; article summary: {digest}\n" + _icon_rules(plan)
     )
 
 
 def build_podcast_cover_prompt(article_title: str, digest: str, *, plan: dict) -> str:
+    if plan.get("render", DEFAULT_RENDER) == "editorial":
+        lead = (
+            f'Square 1:1 cover artwork for a Mandarin talk podcast episode about the article "{article_title}". '
+            "Design it as a calm, full-bleed minimalist editorial print illustration: one clear visual subject, "
+            "unmistakable silhouette even at 46–66 pixels.\n"
+        )
+    else:
+        lead = (
+            f'Square 1:1 cover artwork for a Mandarin talk podcast episode about the article "{article_title}". '
+            "It is shown as a 46–66 pixel icon in a podcast list, so design it like an app icon: one bold "
+            "silhouette, one colour, no words.\n"
+        )
     return (
-        f'Square 1:1 cover artwork for a Mandarin talk podcast episode about the article "{article_title}". '
-        "It is shown as a 46–66 pixel icon in a podcast list, so design it like an app icon: one bold "
-        "silhouette, one colour, no words.\n"
-        f"What the subject stands for: the article's core object or question — \"{plan['article_anchor']}\"; "
+        lead
+        + f"What the subject stands for: the article's core object or question — \"{plan['article_anchor']}\"; "
         f"article summary: {digest}\n" + _icon_rules(plan)
     )
 
@@ -481,7 +529,7 @@ def image_route() -> str:
 def _render_one_stylebook(article_dir: Path, *, stage: str, prompt_file: Path, output: Path, timeout: int = 1800) -> list[str]:
     root = _stylebook_root()
     if root is None:
-        return [f"{stage}：找不到叁笙生图本体（SANSHENG_IMAGE_ROOT）"]
+        return [f"{stage}：找不到生图画风库本体（SANSHENG_IMAGE_ROOT）"]
     cmd = [sys.executable, str(root / "scripts/sb.py"), "raw-generate", "--prompt-file", str(prompt_file), "--aspect", "1:1",
            "--size", "1024x1024", "-o", str(output), "--tag", f"audio-cover:{stage}"]
     try:
@@ -496,6 +544,119 @@ def _render_one_stylebook(article_dir: Path, *, stage: str, prompt_file: Path, o
     _log(article_dir, {"stage": stage, "renderer": "stylebook-service", "provider": meta.get("provider"), "model": meta.get("model"),
                        "seconds": meta.get("seconds"), "tokens": meta.get("tokens"), "attempt": meta.get("attempts", 1),
                        "output": str(output.relative_to(article_dir)), "prompt": str(prompt_file.relative_to(article_dir))})
+    return []
+
+
+def music_cover_config() -> dict[str, Any]:
+    """profile brand.yaml 的 ``music:`` 段；未配置或读取失败返回 {}（可选模块默认关闭）。"""
+    try:
+        try:
+            from .profile_config import brand as _brand
+        except ImportError:  # pragma: no cover - direct script execution
+            from profile_config import brand as _brand
+        cfg = _brand().get("music") or {}
+        return cfg if isinstance(cfg, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def resolve_cover_command(cli_value: str | None, cfg: dict[str, Any]) -> str:
+    """外部封面命令：CLI > 环境变量 > profile music.cover_command；都没有返回空串。"""
+    for value in (cli_value, os.environ.get(ENV_MUSIC_COVER_COMMAND, ""), cfg.get("cover_command", "")):
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def resolve_cover_stages(cfg: dict[str, Any]) -> set[str]:
+    """外部封面命令接管哪些 stage；默认仅 theme_cover，可配 ["theme_cover", "podcast_cover"] 或 "all"。"""
+    raw = cfg.get("cover_stages")
+    if not raw:
+        return set(DEFAULT_COVER_STAGES)
+    if isinstance(raw, str):
+        token = raw.strip().lower()
+        if token == "all":
+            return {"theme_cover", "podcast_cover"}
+        stages = {item.strip() for item in raw.split(",") if item.strip()}
+        return stages or set(DEFAULT_COVER_STAGES)
+    if isinstance(raw, (list, tuple, set)):
+        stages = {str(item).strip() for item in raw if str(item).strip()}
+        return stages or set(DEFAULT_COVER_STAGES)
+    return set(DEFAULT_COVER_STAGES)
+
+
+def build_cover_command(template: str, values: dict[str, str]) -> list[str]:
+    """把外部封面命令模板切成 argv 后逐段填占位符（路径或意象含空格/中文也不会被二次切分）。"""
+    argv = shlex.split(template, posix=(os.name != "nt"))
+    if not argv:
+        raise ValueError("music.cover_command 为空")
+    filled: list[str] = []
+    for token in argv:
+        try:
+            filled.append(token.format(**values))
+        except (KeyError, IndexError) as exc:
+            raise ValueError(
+                f"music.cover_command 含未知占位符 {exc}；只支持 "
+                f"{{{'} / {'.join(COVER_COMMAND_PLACEHOLDERS)}}}"
+            ) from exc
+    return filled
+
+
+def _render_one_command(
+    article_dir: Path,
+    *,
+    stage: str,
+    template: str,
+    prompt_file: Path,
+    output: Path,
+    title: str,
+    song: str,
+    plan_item: dict[str, Any],
+    timeout: int = 1800,
+) -> list[str]:
+    """调用外部封面命令；校验产物后原子替换，失败保留旧封面且不自动回落其它通道。"""
+    candidate = output.with_name(f"{output.stem}.next{output.suffix or '.png'}")
+    candidate.unlink(missing_ok=True)
+    values = {
+        "stage": stage,
+        "output": str(candidate),
+        "title": title,
+        "song": song,
+        "motif": str(plan_item.get("subject") or "").strip(),
+        "palette": str(plan_item.get("palette") or "").strip(),
+        "prompt_file": str(prompt_file),
+    }
+    try:
+        argv = build_cover_command(template, values)
+    except ValueError as exc:
+        return [f"{stage} 外部封面命令配置错误：{exc}"]
+    try:
+        done = subprocess.run(
+            argv, cwd=str(article_dir), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout,
+            check=False, stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        candidate.unlink(missing_ok=True)
+        return [f"{stage} 外部封面命令调用失败：{exc}"]
+    combined = ((done.stdout or "") + "\n" + (done.stderr or "")).strip()
+    try:
+        if done.returncode != 0:
+            return [f"{stage} 外部封面命令失败（exit={done.returncode}）：{combined[-300:]}"]
+        if not candidate.is_file() or candidate.stat().st_size == 0:
+            return [f"{stage} 外部封面命令未产出有效封面文件（缺失或为空）：{candidate.name}"]
+        os.replace(candidate, output)
+    finally:
+        candidate.unlink(missing_ok=True)
+    _log(article_dir, {
+        "stage": stage,
+        "renderer": "external-cover-command",
+        "command": Path(argv[0]).name,
+        "palette": values["palette"],
+        "output": str(output.relative_to(article_dir)),
+        "prompt": str(prompt_file.relative_to(article_dir)),
+    })
     return []
 
 
@@ -516,7 +677,7 @@ def _recheck_blind_match(article_dir: Path, stage_paths: dict[str, Path]) -> lis
 
 
 def ensure_audio_covers(
-    article_dir: Path, *, force: bool = False
+    article_dir: Path, *, force: bool = False, cover_command: str | None = None
 ) -> tuple[list[Path], list[str]]:
     """保证主题曲封面（必需）与播客封面（有播客才需要）存在；返回 (就位文件, 错误)。"""
     article_dir = Path(article_dir).resolve()
@@ -553,25 +714,40 @@ def ensure_audio_covers(
     except (OSError, ValueError, yaml.YAMLError) as exc:
         return ready, [str(exc)]
 
-    route = image_route()
+    music_cfg = music_cover_config()
+    ext_cover_cmd = resolve_cover_command(cover_command, music_cfg)
+    ext_cover_stages = resolve_cover_stages(music_cfg) if ext_cover_cmd else set()
+    fallback_stages = [stage for stage, _ in pending if stage not in ext_cover_stages]
+
+    route = ""
     command, renderers = None, []
-    if route == "baoyu":
-        command, _revision, errors = resolve_renderer_command()
-        if errors or command is None:
-            return ready, errors
-        renderers, policy_errors = _load_policy(article_dir)
-        if policy_errors:
-            return ready, policy_errors
+    if fallback_stages:
+        route = image_route()
+        if route != "stylebook":
+            command, _revision, errors = resolve_renderer_command()
+            if errors or command is None:
+                return ready, errors
+            renderers, policy_errors = _load_policy(article_dir)
+            if policy_errors:
+                return ready, policy_errors
     (article_dir / PROMPT_DIR).mkdir(parents=True, exist_ok=True)
     failures: list[str] = []
     newly_generated: dict[str, Path] = {}
+    external_generated: set[str] = set()
     for stage, target in pending:
         prompt = (build_theme_cover_prompt(song, digest, article_title=title, plan=plan[stage])
                   if stage == "theme_cover" else
                   build_podcast_cover_prompt(title, digest, plan=plan[stage]))
         prompt_file = article_dir / PROMPT_DIR / f"{target.stem}.md"
         prompt_file.write_text(prompt + "\n", encoding="utf-8")
-        if route == "stylebook":
+        if ext_cover_cmd and stage in ext_cover_stages:
+            item_errors = _render_one_command(
+                article_dir, stage=stage, template=ext_cover_cmd, prompt_file=prompt_file,
+                output=target, title=title, song=song, plan_item=plan[stage],
+            )
+            if not item_errors:
+                external_generated.add(stage)
+        elif route == "stylebook":
             item_errors = _render_one_stylebook(article_dir, stage=stage, prompt_file=prompt_file, output=target)
         else:
             item_errors = _render_one(
@@ -591,14 +767,23 @@ def ensure_audio_covers(
 
     # 只有本次真的新出了封面（含 --force 重出）才跑盲配（references/music.md
     # §验收：盲配测试）；单纯复用已有封面时 pending 早已在上面清空并直接 return，
-    # 走不到这里。盲配对象是当前就位的两张（或仅有的那一张），不止新出的那张——
-    # 判断力是「两张放在一起分不分得开」，只测新的那张会漏掉「新旧两张现在撞了」。
-    if newly_generated:
+    # 走不到这里。外部封面命令由调用方自管视觉风格，默认不跑 46px 图标盲配
+    # （可在 profile `music.cover_blind_match: true` 显式打开）。
+    blind_for_ext = bool(music_cfg.get("cover_blind_match", False))
+    blind_new = {
+        stage for stage in newly_generated
+        if stage not in external_generated or blind_for_ext
+    }
+    if blind_new:
+        blind_targets = {
+            stage: path for stage, path in stage_paths.items()
+            if stage not in external_generated or blind_for_ext
+        }
         if run_blind_match is None:
             print("⚠️ cover_blind_match 不可用（依赖缺失），已跳过 46px 盲配", file=sys.stderr)
         else:
             outcome = run_blind_match(
-                article_dir, stage_paths, article_title=title, exclude_seq=_article_number(article_dir),
+                article_dir, blind_targets, article_title=title, exclude_seq=_article_number(article_dir),
             )
             for warning in outcome.get("warnings") or []:
                 print(f"⚠️ {warning}", file=sys.stderr)
@@ -613,6 +798,12 @@ def _main() -> int:
     parser.add_argument("article_dir", nargs="?", default=".")
     parser.add_argument("--force", action="store_true", help="已存在也重新生成")
     parser.add_argument("--thumbs", action="store_true", help="只重排 _audio-cover-thumbs.png 核对图，不出图")
+    parser.add_argument(
+        "--cover-command", default=None,
+        help="外部封面命令模板（覆盖 profile music.cover_command / "
+             f"{ENV_MUSIC_COVER_COMMAND}），占位符 "
+             f"{{{'} {'.join(COVER_COMMAND_PLACEHOLDERS)}}}",
+    )
     args = parser.parse_args()
     article_dir = Path(args.article_dir).resolve()
     if args.thumbs:
@@ -620,7 +811,7 @@ def _main() -> int:
         out = write_thumb_sheet(article_dir, covers)
         print(f"✅ {out}" if out else "❌ 没有可排的封面")
         return 0 if out else 2
-    ready, errors = ensure_audio_covers(article_dir, force=args.force)
+    ready, errors = ensure_audio_covers(article_dir, force=args.force, cover_command=args.cover_command)
     for path in ready:
         print(f"✅ {path}")
     thumbs = process_file(article_dir, COVER_THUMBS)

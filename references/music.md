@@ -150,9 +150,9 @@ python "$SKILL/scripts/music_manifest.py" verify "<文章目录>" --probe-durati
   桥、箭头、靶、放大镜、砝码……）脚本直接拦；**只有标题或歌名里字面出现这个词**时才放行。
 - 窗、台灯、书本、河、船、落日、耳机、麦克风、星空、月亮这类通用景物，只有歌词、正文依据或
   `identity.reason` 里真有它才允许（例：Luna 的字面义就是月亮）。
-- 形式要求不变：深底 + 一个强调色（`ink / ember / moss / plum / ocean / rust / slate / sand`，
-  两张不同，主题曲避开前三篇）、主体居中占约 2/3、不裁切、无场景无第二件道具、大块面高对比；
-  渲染质感 `sculpted`（默认）/ `papercut` / `flat` / `painted`。
+- 形式要求：默认采用 **无字编辑版画 / 哑光纸感插画（`editorial`）**--1:1 满幅无边框、单一意象、大面积呼吸留白、低饱和克制色调，兼顾 46 px 缩略图辨识度与手机锁屏虚化底纹；沿用 8 组差异化调色板（`ink / ember / moss / plum / ocean / rust / slate / sand`，两张不同，主题曲避开前三篇）；无场景堆砌与第二件道具。
+  渲染质感 `editorial`（默认）/ `sculpted` / `papercut` / `flat` / `painted`（后四项保留给显式选择旧图标风格的规划）。
+- **可选外部封面命令插槽**（profile `music.cover_command` 或环境变量 `SANSHENG_WRITE_MUSIC_COVER_COMMAND`，默认关闭）：配了之后，`audio_covers.py` / `handoff-assets` 生成 `theme_cover` 时直接调用你自备的封面生成命令（支持 `{stage}` `{output}` `{title}` `{song}` `{motif}` `{palette}` `{prompt_file}`，路径含空格或中文也安全），校验产物非空后原子落盘，失败保留旧图且不自动回落付费接口。可通过 `music.cover_stages` 扩展到 `podcast_cover`；外部命令自管视觉风格，默认不触发 46 px 图标盲配（需启用可设 `music.cover_blind_match: true`）。未配置时保持静默，走默认生图链。
 
 ### 规划文件（schema 3）
 
@@ -160,13 +160,12 @@ python "$SKILL/scripts/music_manifest.py" verify "<文章目录>" --probe-durati
 {
   "schema_version": 3,
   "theme_cover": {
-    "subject": "夜色中央一轮金色太阳，太阳正面浮雕着 Sol 三个字母",
+    "subject": "深暮蓝纸面上悬着一轮哑光暖金太阳，大片留白里无多余杂物",
     "lyric_anchor": "隔了一百零一分钟",
     "article_anchor": "正文中的具体原文",
-    "identity": {"anchor": "Sol", "route": "标号", "reason": "歌名是 Opus 和 Sol 同一夜，太阳上直接写着 Sol"},
-    "glyph": "Sol",
+    "identity": {"anchor": "Sol", "route": "名字字面义", "reason": "歌名是 Opus 和 Sol 同一夜，暖金太阳对应 Sol 意象"},
     "palette": "ink",
-    "render": "sculpted"
+    "render": "editorial"
   },
   "podcast_cover": {
     "subject": "左右两块分开的立体底座分别托着数字 5.5 和更高的数字 6，两块之间留出明显空隙",
