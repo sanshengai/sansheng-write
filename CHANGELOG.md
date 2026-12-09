@@ -4,6 +4,27 @@
 
 ## [未发布]
 
+面向现代强模型的架构级重构：砍掉 90% 束缚大模型发挥的文风禁令与冗余脚本，保留高自由度写作方法论与纯 Python 确定性微信出版工程，彻底解除 Node.js 与多平台分发耦合。
+
+**⚠ 破坏性变更与迁移**
+- **精简命令入口**：旧版状态机 `pipeline.py`、`contracts.py`、`distribute.py`、`x_article.py` 与旧 schema1/stylebook 碎片脚本已移除，统一收口为无状态命令行 `scripts/write.py`（`new` / `check` / `images` / `bgm` / `podcast` / `render` / `draft` / `handoff` / `archive` / `finalize` / `physical-archive`）。所有已完成旧文章目录与 `works.yaml` 保持兼容，无需重生成历史产物。
+- **解耦多平台分发**：小红书、微博与 X（Twitter）分发不再内置在本仓，统一由 `write.py handoff` 导出中性 `publish-manifest.json`（schema v4），交由独立分发 Skill（如 `sansheng-distribute`）消费。
+- **精简 profile 语料结构**：移除外部博主模仿手册与词池/黑名单目录（`profile/corpus/`），改用单一 `voice-anchors.md`（3--5 段作者自己的原声段落）与 4 种文体模式（`essay` / `share` / `tutorial` / `news`）。迁移时将你最满意的 3--5 段旧文整理进 `voice-anchors.md`，并按 `profile.example/brand.yaml` 清理废弃的 `default_style` 与 `image.renderers` 字段即可。
+
+**新增**
+- **统一无状态 CLI（`scripts/write.py`）**：每个阶段独立幂等，可直接重跑单步，不再被 `.state.json` 锁死。
+- **事故级防泄底校验（`scripts/checks.py`）**：只拦截空文件、占位符、编辑注释残留、AI 追踪参数、缺图、微信不兼容图片格式、H2/副标题失配与破折号规范（可配 `--`），不再干预句长、词性或用词风格。
+- **一键「复制到公众号」离线预览（`scripts/preview_wrap.py`）**：`write.py render` 同步输出 `preview.html`，浏览器打开即可直观审阅排版并一键复制到微信后台，附带暗黑模式 `linear-gradient` 反色提醒。
+- **双引擎无头播客（`scripts/podcast_tools.py`）**：支持 `notebooklm-py` 无头模式与外部 Drama 3 命令双引擎，强制输出 `64 kbps` 单声道 MP3 与 `+faststart` M4A，彻底杜绝前台弹出浏览器抢焦点。
+- **纯 Python 水印与生图派发（`scripts/image_tools.py`）**：用 Pillow 取代 Node/jimp 水印与微信图片压缩，并支持对接 `sansheng-image`（1--3 张实时生成，4 张及以上自动走 5 折批处理）。
+- **中性发布清单（`scripts/handoff.py`）**：导出 `publish-manifest.json`（schema v4）与浅层素材包，供下游多平台分发零耦合读取。
+
+**改进**
+- **反防御写作与冷读三问**：`references/editorial.md` 与 `references/review.md` 替代原有 50 份碎片规范（体积缩减 97%），把审稿聚焦在空洞段落、防御性免责废话与脱离作者本声三件事。
+- **零 Node.js 依赖**：移除 `scripts/node_modules/`（约 28 MB）与 `add_logo.js`，装好 `pyyaml` 与 `pillow` 即可跑完整套写作、排版、压缩与草稿箱流程。
+- **导读栏不再强求 `hero.png`**：缺图时自动退化为全宽导读卡，避免强插无效图位。
+- **安全与幂等护栏保留**：`wechat_api.py` 同步原子 `mkstemp` + `0o700` token 缓存与脱敏报错；`draft_publish.py` 保留 `_release-attempt.json` 防重与 `draft/get` 官方读回。
+
 ## [3.3.0] -- 2026-12-04
 
 音频封面升级为默认无字编辑版画纸感风格，并支持在 profile 里配置外部封面生成命令，开箱即用与自定义管线两端兼顾。

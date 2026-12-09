@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""write.py -- sansheng-write v4.0 统一无状态 CLI（取代 6,000 行 pipeline.py 状态机）。
+
+设计理念：
+  - 无状态、幂等、可随时从任意一步重跑，不维护易标脏卡死的 .state.json；
+  - 创作层保持高自由度（不设文风量化门禁）；工程层保持低自由度确定性（防泄底、排版、微信读回、归档与上官网）。
+
+子命令：
+  new              按 4 档模式（essay/share/tutorial/news）新建文章目录与极简 article-meta.yaml
+  check            防泄底与结构硬检（零文风干预）
+  images           委派 sansheng-image 出图（>=4 张走 Batch 5 折）或纯 Python 水印/压缩
+  bgm              按 profile music.command 生成主题曲与方向 A 封面（或 --mp3 接入）
+  podcast          notebooklm-py 无弹窗或 drama3 生成 64k 单声道播客
+  render           Markdown → 微信品牌 HTML + 一键复制预览页 preview.html
+  draft            微信公众号草稿箱幂等创建 + 官方 draft/get 读回 + 首层上传件整理
+  handoff          导出中立 publish-manifest.json 交给 sansheng-distribute
+  archive          作品库登记 + 派生视图刷新（articles.md / 作品看板.html）
+  finalize         正式发表后一键收尾（archive → 官网与 COS 音频同步 → 在线探活 → 朋友圈文案提示）
+  physical-archive SHA-256 双复验实体搬运到永久归档根目录
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+SKILL_ROOT = SCRIPT_DIR.parent
+sys.path.insert(0, str(SCRIPT_DIR))
+
+import bgm_tools
+import checks
+import draft_publish
+import handoff
+import image_tools
+import podcast_tools
+import profile_config as pc
+import works_registry as wr
+
+MODE_DEFAULTS = {
+    "essay": {"category": "OBS", "outward_category": "insight", "music_enabled": True, "podcast_enabled": False},
+    "share": {"category": "AIT", "outward_category": "share", "music_enabled": False, "podcast_enabled": False},
+    "tutorial": {"category": "TUT", "outward_category": "tutorial", "music_enabled": False, "podcast_enabled": False},
+    "news": {"category": "OBS", "outward_category": "news", "music_enabled": False, "podcast_enabled": False},
+}
+
+
+def _next_seq(data_dir: Path) -> int:
+    max_seq = 0
+    if data_dir.is_dir():
+        for p in data_dir.iterdir():
+            if p.is_dir():
+                m = re.match(r"^(\d+)-", p.name)
+                if m:
+                    max_seq = max(max_seq, int(m.group(1)))
+    try:
+        for w in wr.load_works():
+            s = w.get("seq")
+            if isinstance(s, int):
+                max_seq = max(max_seq, s)
+    except Exception:
+        pass
+    return max_seq + 1
+
+
+def cmd_new(args: argparse.Namespace) -> int:
+    import yaml
+
+    topic = str(args.topic or "").strip()
+    if not topic:
+        print("❌ 文章主题不能为空", file=sys.stderr)
+        return 2
+
+    pc.bind_workspace(Path(args.dir).resolve() if args.dir else Path.cwd())
+    base_dir = Path(args.base_dir).resolve() if args.base_dir else pc.data_dir()
+    base_dir.mkdir(parents=True, exist_ok=True)
+    seq = _next_seq(base_dir)
+    slug = re.sub(r'[\\/:*?"<>|\s]+', "-", topic).strip("-") or "untitled"
+    art_dir = base_dir / f"{seq}-{slug}"
+    art_dir.mkdir(parents=True, exist_ok=True)
+    (art_dir / "素材").mkdir(exist_ok=True)
+    (art_dir / "过程记录").mkdir(exist_ok=True)
+
+    defaults = MODE_DEFAULTS[args.mode]
+    meta = {
+        "title": topic,
+        "digest": "",
+        "mode": args.mode,
+        "category": defaults["category"],
+        "outward_category": defaults["outward_category"],
+        "tags": [],
+        "lead": {"line1": "", "line2": "", "subtitle": "", "tags": []},
+        "part_subtitles": [],
+        "cover": "素材/cover.png",
+        "source_url": "",
+        "music_enabled": defaults["music_enabled"],
+        "podcast_enabled": defaults["podcast_enabled"],
+        "podcast_cdn_url": "",
+    }
+    (art_dir / "article-meta.yaml").write_text(
+        yaml.dump(meta, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
+    md_file = art_dir / "定稿.md"
+    if not md_file.exists():
+        md_file.write_text(f"# {topic}\n\n", encoding="utf-8")
+    print(f"✅ 已新建文章目录（mode={args.mode}）：{art_dir}")
+    print(f"   品牌上下文：{pc.profile_dir() / 'context.md'}")
+    print(f"   原声锚点：{pc.voice_anchors_file()}")
+    return 0
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    d = _resolve_dir_arg(args)
+    pc.bind_workspace(d)
+    res = checks.check_article_dir(d, dash_style=pc.dash_style())
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        for w in res["warnings"]:
+            print(f"⚠️  {w}")
+        for e in res["errors"]:
+            print(f"❌ {e}")
+        if res["ok"]:
+            print(f"✅ 防泄底与结构检查通过（{len(res['warnings'])} 条提示）")
+    return 0 if res["ok"] else 2
+
+
+def cmd_images(args: argparse.Namespace) -> int:
+    d = _resolve_dir_arg(args)
+    pc.bind_workspace(d)
+    out: dict[str, Any] = {}
+    if args.plan:
+        out["generate"] = image_tools.dispatch_image_plan(
+            Path(args.plan).resolve(),
+            article_dir=d,
+            batch_threshold=args.batch_threshold,
+            dry_run=args.dry_run,
+        )
+    if not args.dry_run and (args.brand_only or args.plan):
+        out["process"] = image_tools.process_article_images(
+            d,
+            profile_dir=pc.profile_dir(),
+            watermark=not args.no_watermark,
+        )
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_bgm(args: argparse.Namespace) -> int:
+    d = _resolve_dir_arg(args)
+    res = bgm_tools.generate_or_attach_bgm(
+        d,
+        brief_path=Path(args.brief).resolve() if args.brief else None,
+        mp3_path=Path(args.mp3).resolve() if args.mp3 else None,
+        motif_override=args.motif,
+        palette_override=args.palette,
+        duration=args.duration,
+        seed=args.seed,
+        dry_run=args.dry_run,
+    )
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_podcast(args: argparse.Namespace) -> int:
+    d = _resolve_dir_arg(args)
+    res = podcast_tools.build_podcast(
+        d,
+        engine=args.engine,
+        audio_path=Path(args.audio).resolve() if args.audio else None,
+        cover_motif=args.cover_motif,
+        cover_palette=args.cover_palette,
+        dry_run=args.dry_run,
+    )
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_render(args: argparse.Namespace) -> int:
+    d = _resolve_dir_arg(args)
+    pc.bind_workspace(d)
+    md_path = d / "定稿.md"
+    if not md_path.is_file():
+        raise FileNotFoundError(f"缺少定稿：{md_path}")
+    html_path = d / "定稿.html"
+    primary = str(pc.colors().get("primary") or "#2F6F8F")
+
+    subprocess.run(
+        [sys.executable, str(SCRIPT_DIR / "md_render.py"), str(md_path), "--color", primary, "-o", str(html_path)],
+        cwd=d,
+        check=True,
+    )
+    fmt_cmd = [sys.executable, str(SCRIPT_DIR / "format_layout.py"), str(html_path), "--all", "--check"]
+    if not args.no_preview:
+        fmt_cmd.append("--preview")
+    if args.skip_preflight:
+        fmt_cmd.append("--skip-preflight")
+    subprocess.run(fmt_cmd, cwd=d, check=True)
+    return 0
+
+
+def cmd_draft(args: argparse.Namespace) -> int:
+    d = _resolve_dir_arg(args)
+    res = draft_publish.publish_draft(d, dry_run=args.dry_run)
+    if not args.dry_run:
+        import yaml
+        meta_p = d / "article-meta.yaml"
+        meta = yaml.safe_load(meta_p.read_text(encoding="utf-8")) or {} if meta_p.is_file() else {}
+        res["staged_assets"] = handoff.stage_shallow_assets(d, meta)
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_handoff(args: argparse.Namespace) -> int:
+    d = _resolve_dir_arg(args)
+    out = handoff.export_publish_manifest(d, skip_check=args.skip_check)
+    print(f"✅ 已导出中立交接包：{out}")
+    return 0
+
+
+def _do_archive(article_dir: Path, wechat_url: str) -> dict[str, Any]:
+    import yaml
+
+    d = Path(article_dir).resolve()
+    pc.bind_workspace(d)
+    meta_p = d / "article-meta.yaml"
+    meta = yaml.safe_load(meta_p.read_text(encoding="utf-8")) or {} if meta_p.is_file() else {}
+    md_p = d / "定稿.md"
+    md_text = md_p.read_text(encoding="utf-8") if md_p.is_file() else ""
+
+    works = wr.load_works()
+    cat = str(meta.get("category") or "OBS").upper()
+    if cat not in wr.CATEGORY_CODES:
+        cat = "OBS"
+
+    existing = next((w for w in works if str(w.get("folder") or "") == d.name or (wechat_url and w.get("wechat_url") == wechat_url)), None)
+    code = str(existing["code"]) if existing and existing.get("code") else wr.next_code(cat, works)
+    seq_m = re.match(r"^(\d+)-", d.name)
+    seq = int(seq_m.group(1)) if seq_m else (existing.get("seq") if existing else _next_seq(d.parent))
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    record = {
+        **(existing or {}),
+        "seq": seq,
+        "code": code,
+        "title": str(meta.get("title") or (existing or {}).get("title") or d.name),
+        "category": cat,
+        "outward_category": str(meta.get("outward_category") or (existing or {}).get("outward_category") or "insight"),
+        "tags": list(meta.get("tags") or (existing or {}).get("tags") or []),
+        "date": str((existing or {}).get("date") or today),
+        "status": "published" if wechat_url else str((existing or {}).get("status") or "draft"),
+        "wechat_url": wechat_url or str((existing or {}).get("wechat_url") or ""),
+        "folder": d.name,
+        "word_count": len(re.findall(r"[\u4e00-\u9fff]", md_text)),
+    }
+    updated_works, full_rec = wr.build_upserted_works(works, record)
+    wr.save_works(updated_works)
+
+    # 刷新派生视图（若脚本可用）
+    for view_script in ("render_articles_md.py", "render_works_dashboard.py"):
+        sp = SCRIPT_DIR / view_script
+        if sp.is_file():
+            subprocess.run([sys.executable, str(sp)], cwd=d, check=False)
+
+    return full_rec
+
+
+def cmd_archive(args: argparse.Namespace) -> int:
+    rec = _do_archive(Path(args.dir), args.wechat_url or "")
+    print(json.dumps(rec, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _head_ok(url: str, timeout: float = 10.0) -> bool:
+    try:
+        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "sansheng-write/4.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return 200 <= resp.status < 400
+    except Exception:
+        return False
+
+
+def cmd_finalize(args: argparse.Namespace) -> int:
+    d = Path(args.dir).resolve()
+    pc.bind_workspace(d)
+    url = args.wechat_url.strip()
+    if not url.startswith("https://mp.weixin.qq.com/"):
+        raise ValueError(f"finalize 需要正式微信永久链接（https://mp.weixin.qq.com/...），收到：{url!r}")
+
+    rec = _do_archive(d, url) if not args.dry_run else {"code": "DRY-RUN", "title": d.name, "wechat_url": url}
+    code = str(rec["code"])
+    result: dict[str, Any] = {"archived": rec, "website": {"action": "skipped"}}
+
+    pub_cfg = pc.brand().get("publish") or {}
+    web_cmd_tpl = str(pub_cfg.get("website_command") or "").strip()
+    web_cwd = str(pub_cfg.get("website_cwd") or "").strip() or str(d)
+    if web_cmd_tpl and not args.no_website:
+        cmd = [t.format(code=code) for t in shlex.split(web_cmd_tpl)]
+        if args.dry_run:
+            result["website"] = {"action": "dry-run", "command": cmd, "cwd": web_cwd}
+        else:
+            proc = subprocess.run(cmd, cwd=web_cwd, text=True, stdout=subprocess.PIPE, check=True)
+            parsed_out: Any = proc.stdout.strip()
+            try:
+                parsed_out = json.loads(parsed_out)
+            except Exception:
+                pass
+            result["website"] = {"action": "published", "output": parsed_out}
+            site = str(pc.identity().get("site") or "").rstrip("/")
+            if site and code != "DRY-RUN":
+                live_url = f"{site}/articles/{code.lower()}/"
+                result["website"]["live_url"] = live_url
+                result["website"]["live_ok"] = _head_ok(live_url)
+
+    cta = str((pc.brand().get("writing") or {}).get("moments_cta") or "").strip()
+    if cta:
+        result["moments_cta"] = cta
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_physical_archive(args: argparse.Namespace) -> int:
+    d = _resolve_dir_arg(args)
+    pc.bind_workspace(d)
+    dest_root = pc.physical_archive_dir()
+    if dest_root is None:
+        raise RuntimeError("未配置永久归档目录环境变量 SANSHENG_WRITE_ARCHIVE_DIR")
+    cmd = [sys.executable, str(SCRIPT_DIR / "physical_archive.py"), "--dir", str(d), "--archive-root", str(dest_root)]
+    if args.delete_source:
+        cmd.append("--delete-source")
+    subprocess.run(cmd, check=True)
+    return 0
+
+
+def _resolve_dir_arg(args: argparse.Namespace) -> Path:
+    pos = str(getattr(args, "article_dir", "") or "").strip()
+    opt = str(getattr(args, "dir", "") or "").strip()
+    raw = opt if (opt and opt != ".") else (pos or opt or ".")
+    return Path(raw).resolve()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="sansheng-write v4.0 统一无状态 CLI")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    p_new = sub.add_parser("new", help="按 4 档模式新建文章目录")
+    p_new.add_argument("topic", help="选题名称")
+    p_new.add_argument("--mode", default="essay", choices=sorted(MODE_DEFAULTS), help="文章模式")
+    p_new.add_argument("--base-dir", default="", help="文章根目录（默认由 profile_config.data_dir 解析）")
+    p_new.add_argument("--dir", default="", help="工作区锚点目录")
+    p_new.set_defaults(func=cmd_new)
+
+    p_chk = sub.add_parser("check", help="确定性防泄底与结构硬检（零文风干预）")
+    p_chk.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
+    p_chk.add_argument("--dir", default=".", help="文章目录")
+    p_chk.add_argument("--json", action="store_true")
+    p_chk.set_defaults(func=cmd_check)
+
+    p_img = sub.add_parser("images", help="委派 sansheng-image 出图或纯 Python 水印压缩")
+    p_img.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
+    p_img.add_argument("--dir", default=".", help="文章目录")
+    p_img.add_argument("--plan", default="", help="配图计划 JSON（>=4 张自动走 raw-batch 5 折）")
+    p_img.add_argument("--brand-only", "--compress", dest="brand_only", action="store_true", help="只对现有 素材/ 做格式转换、水印与压缩")
+    p_img.add_argument("--no-watermark", action="store_true", help="不叠加品牌水印")
+    p_img.add_argument("--batch-threshold", type=int, default=4)
+    p_img.add_argument("--dry-run", action="store_true")
+    p_img.set_defaults(func=cmd_images)
+
+    p_bgm = sub.add_parser("bgm", help="生成或接入文章主题曲与方向 A 封面")
+    p_bgm.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
+    p_bgm.add_argument("--dir", default=".", help="文章目录")
+    p_bgm.add_argument("--brief", default="", help="主题曲生成单路径（默认 MiniMax-主题曲生成单.md）")
+    p_bgm.add_argument("--mp3", default="", help="直接接入已有 MP3 音频")
+    p_bgm.add_argument("--motif", default="", help="覆盖封面单一意象")
+    p_bgm.add_argument("--palette", default="", help="覆盖封面色域")
+    p_bgm.add_argument("--duration", type=int, default=None)
+    p_bgm.add_argument("--seed", type=int, default=42)
+    p_bgm.add_argument("--dry-run", action="store_true")
+    p_bgm.set_defaults(func=cmd_bgm)
+
+    p_pod = sub.add_parser("podcast", help="生成或接入 64k 单声道文章播客")
+    p_pod.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
+    p_pod.add_argument("--dir", default=".", help="文章目录")
+    p_pod.add_argument("--engine", default="", choices=["", "notebooklm", "drama3"])
+    p_pod.add_argument("--audio", default="", help="直接接入已有播客音频并转码")
+    p_pod.add_argument("--cover-motif", default="", help="可选方向 A 播客封面意象")
+    p_pod.add_argument("--cover-palette", default="zh_folk_warm")
+    p_pod.add_argument("--dry-run", action="store_true")
+    p_pod.set_defaults(func=cmd_podcast)
+
+    p_ren = sub.add_parser("render", help="排版微信 HTML 并生成一键复制预览页 preview.html")
+    p_ren.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
+    p_ren.add_argument("--dir", default=".", help="文章目录")
+    p_ren.add_argument("--no-preview", action="store_true")
+    p_ren.add_argument("--skip-preflight", action="store_true")
+    p_ren.set_defaults(func=cmd_render)
+
+    p_drf = sub.add_parser("draft", help="幂等创建微信草稿并执行官方 draft/get 读回")
+    p_drf.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
+    p_drf.add_argument("--dir", default=".", help="文章目录")
+    p_drf.add_argument("--dry-run", action="store_true")
+    p_drf.set_defaults(func=cmd_draft)
+
+    p_ho = sub.add_parser("handoff", help="导出中立 publish-manifest.json 给 sansheng-distribute")
+    p_ho.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
+    p_ho.add_argument("--dir", default=".", help="文章目录")
+    p_ho.add_argument("--skip-check", action="store_true")
+    p_ho.set_defaults(func=cmd_handoff)
+
+    p_arc = sub.add_parser("archive", help="登记作品库并刷新派生视图")
+    p_arc.add_argument("wechat_url", nargs="?", default="")
+    p_arc.add_argument("--dir", default=".", help="文章目录")
+    p_arc.set_defaults(func=cmd_archive)
+
+    p_fin = sub.add_parser("finalize", help="正式发表后一键收尾（作品库 + 官网/COS音频 + 探活）")
+    p_fin.add_argument("wechat_url", help="正式发表后的微信永久链接")
+    p_fin.add_argument("--dir", default=".", help="文章目录")
+    p_fin.add_argument("--no-website", action="store_true")
+    p_fin.add_argument("--dry-run", action="store_true")
+    p_fin.set_defaults(func=cmd_finalize)
+
+    p_pa = sub.add_parser("physical-archive", help="SHA-256 复验搬运至永久归档根目录")
+    p_pa.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
+    p_pa.add_argument("--dir", default=".", help="文章目录")
+    p_pa.add_argument("--delete-source", action="store_true")
+    p_pa.set_defaults(func=cmd_physical_archive)
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

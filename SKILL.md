@@ -1,72 +1,61 @@
 ---
 name: sansheng-write
-description: 写、改、润色或排版中文长文与公众号文章，或按篇转成小红书/微博图文与 X 长文。普通短回复或代码文档不触发；AI 课用 sandy-class，视频用 sansheng-video。
+description: 写、改、润色或排版中文长文与公众号文章，交付微信草稿箱、官网发布与跨平台交接包。普通短回复、代码文档、晨报或视频制作不触发。
 metadata:
-  version: "3.3.0"          # 与 GitHub Release 共用同一 SemVer；由 release.py 自动同步
-allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, mcp__anysearch__search, mcp__doubao_search__web_search, mcp__tavily__tavily_search, WebSearch, WebFetch, Agent, TodoWrite]
+  version: "3.3.0"
+allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Agent, TodoWrite]
 ---
 
-# 中文长文写作系统
+# 中文长文写作与公众号交付引擎
 
-给中文长文与公众号文章使用的写作、改稿和交付流程。运行要求 Python 3.10+；Markdown 排版、微信 API 已内置；生图默认调用同级 `sansheng-image`，保持作者配置的封面和正文风格。下文链接均指 `references/`。
+面向强模型时代的轻核硬链写作系统：**把思考与表达的自由还给大模型和作者本人，把排版、媒体、微信接口与防泄底校验交给确定性脚本。**
 
-## 先选本轮路径
+> 运行要求 Python 3.10+（零 Node 依赖）。配图默认委派同级 `sansheng-image`，社媒多平台分发（小红书 / 微博 / X / 微信原生音视频补全）默认委派同级 `sansheng-distribute`。
 
-| 用户本轮要什么 | 读取与终点 |
-|---|---|
-| 新文章、选题、大纲、正文 | [autopilot.md](references/autopilot.md)，按当前阶段读取写作资料；作者确认定稿后再进入制作 |
-| 局部改文字、换图、调排版 | 只读取对应阶段；已有“交到草稿箱”授权时继续交付，否则止于指定修改 |
-| 已有定稿，继续制作或交草稿 | [release-runtime.md](references/release-runtime.md)；先 `pipeline.py --dir <文章目录> status`，核对当前产物后从未完成处继续 |
-| 已有排版，交给`sansheng-distribute` | [发布交接](references/publish-handoff.md)；`export-publish` 锁定原稿、素材和插入位置，不替代平台验收 |
-| 已正式发表，提供永久链接 | `finalize <链接>`，依 [publish.md](references/publish.md) 完成已授权收尾；不自动触发新的社媒分发 |
+## 自由度边界（核心设计原则）
 
-“完整流程”指本篇已启用、已授权的内容全部完成，不等于把全部可选模块各跑一次。恢复时区分作者正文、图片、版式、音频和发布信息的变化；未改变的有效产物复用。`status` 的旧阶段标签不是当前文件已通过的证据，消费者验收才是准据。
+- **高自由度（写作、选材、结构、标题、语感）**：只读 profile 的 `context.md` 与 `voice-anchors.md`（精选 5--8 段作者原声）以及本篇一手素材。不用禁用词表、句式配额或机械模板捆住模型；按内容自然决定节奏与篇幅。
+- **中自由度（配图策划、音频生成单、朋友圈文案）**：贴合文章模式与作者偏好，不硬凑数量。
+- **低自由度（确定性工程链）**：草稿防泄底扫描、Markdown 排版与深色模式校验、图片水印压缩、微信草稿幂等上传与官方读回、作品库登记与官网发布，统一走 `scripts/write.py`，不靠人肉拼装。
 
-## 必须保持的边界
+## 先选路径与文章模式
 
-- 作者拍板用 `approve blueprint|draft --words "<实际原话>"` 记录；`adopt-final` 接管定稿，不创造审批。已有授权持续有效，不重复询问；委托 Agent 完成交付不写成“作者已经看过当前新片”。
-- 内容、来源、作者授权、最终文件和官方草稿读回必须真实。禁止手改状态或伪造通过记录。失败先修根因；相同输入、相同失败连续出现时先诊断，不机械重渲。
-- 默认自动终点为微信草稿箱，内置写入口 `release-to-draft` 只走 API。作者已选择独立发布器时，按 [发布交接](references/publish-handoff.md) 使用 `export-publish`，由发布器在授权内补原生媒体；同稿只选一条写入路线。未选择该路线时，浏览器操作需作者要求，原生组件交付文件和插入说明；正式发布、原创与赞赏沿用原边界。
-- 生图、排版或发布前读 [iron-rules.md](references/iron-rules.md)；实际制作路线从 [image-routing.md](references/image-routing.md) 进入。旧 schema1 仅用于历史文章或显式选择。
-- 新文章主题曲按 [music.md](references/music.md) 交付 MiniMax 生成单；profile 配了 `music.command` 时用 `generate_article_bgm.py --brief` 自动出歌，否则由作者网页生成；音频封面默认无字编辑版画风格，profile 配了 `music.cover_command` 时自动走自定义封面命令；作者已给的音乐按真实来源复用。Lyria 自动通道暂停。启用公众号播客时，保持“导读 → 主题曲卡 → 播客卡 → 正文”，音频在交草稿前齐备。
-- schema2 的已确认正文可先运行 `podcast-pregen`，与图片制作并行；按正文、标题、提示词及生成参数核对音频来源，图片装配变化不要求重新生成播客。同一篇的正文、选图、排版与发布写操作由一个控制者负责。
-- 长任务报告实际阶段与剩余问题；工具返回“等待”不是失败，也不是完成。不要为了检查状态重复启动生成或发布。
+| 本轮要什么 | 怎么做 | 按需读取 |
+|---|---|---|
+| 新文章（选题 / 大纲 / 正文） | 先拿作者真实起点与一手素材 → 按模式写稿 → 干净冷读与事实核验 | [editorial.md](references/editorial.md)、[review.md](references/review.md) |
+| 局部改稿 / 润色 / 去 AI 味 | 只修范围内真问题，不破坏作者原声与事实强度 | [review.md](references/review.md) |
+| 定稿后制作（配图 / 音乐 / 播客 / 排版） | `write.py check` → 配图/音频（按模式可选）→ `write.py render` | [production.md](references/production.md) |
+| 交草稿 / 跨平台分发 / 正式发表收尾 | `write.py draft` 或 `write.py handoff`；拿永久链接后 `write.py finalize` | [publish.md](references/publish.md) |
 
-## 按阶段读取
+### 四档文章模式（解除全员重装一刀切）
 
-| 当前工作 | 参考 |
-|---|---|
-| 选题、大纲、文体选择 | [outline.md](references/outline.md) |
-| 正文、开头候选、展开 | [writing.md](references/writing.md)；需要时再读 craft-techniques.md、writing-genres.md |
-| 标题 | [title.md](references/title.md) |
-| 口述、录音转文字 | [transcribe.md](references/transcribe.md)，先转写与口述梳理 |
-| 磨稿、去 AI 味 | [polish-whitelist.md](references/polish-whitelist.md)、[anti-ai-filter.md](references/anti-ai-filter.md) |
-| 事实复核、冷读 | [fact-check.md](references/fact-check.md)、[semantic-review.md](references/semantic-review.md)；独立上下文，实际执行方式如实记录 |
-| 封面与静态配图 | [image-routing.md](references/image-routing.md)、[cover-styles.md](references/cover-styles.md)；schema2 的具体合同见 stylebook-contract.md |
-| 明确要求动态插图 | [article-motion.md](references/article-motion.md)，先确定动作的解释价值与小样，再做正式交接 |
-| 音乐、音频封面 | [music.md](references/music.md) |
-| 排版、导读、文末卡片 | [layout.md](references/layout.md)；改颜色或圆角前读 design-tokens.md；平台问题读 wechat-compat.md |
-| 制作、恢复、微信草稿 | [release-runtime.md](references/release-runtime.md)、[publish.md](references/publish.md) |
-| 已发表文章搬进永久目录 | [physical-archive.md](references/physical-archive.md)，所有写者退出后执行 |
-| 小红书、微博图文 | [xhs-storyboard.md](references/xhs-storyboard.md)、[distribute.md](references/distribute.md)，按篇显式触发 |
-| X 文章、推特长文 | [x-article.md](references/x-article.md)，说明文字见 x-caption.md |
-| 学习作者改稿 | [learn-edits.md](references/learn-edits.md) |
-| 完整复核本 Skill | [skill-review.md](references/skill-review.md)，按真实记录区分执行问题与规则问题 |
+| 模式 | 典型题材 | 标题与结构 | 视觉默认 | 主题曲 & 播客 |
+|---|---|---|---|---|
+| `essay` | 随笔、个人复盘、行业洞察、人物与书房 | 标题全自由，作者定即可；允许从真实处境起笔 | 封面 + 少量高质感图/真实截图 | 主题曲默认开，播客按需 |
+| `share` | 自研工具、产品、开源项目、好物安利 | 第一屏亮成果与入口，不拿内部返工/门禁当卖点 | **真实截图为主** + 封面 | 可选（不强绑） |
+| `tutorial` | 实操教程、配置排错、工具上手 | 结果先行、步骤可复制、附真实报错与回滚 | **步骤截图为主** + 封面 | 默认关（可选） |
+| `news` | 新模型发布、行业大事件速评 | 首句事实+态度 + 首屏速查表；自然交代出处，禁法务免责腔 | **官方原图 + 网友截图** | 默认关（抢时效） |
 
-## 共享上下文与预检
+## 常用 CLI（`scripts/write.py`，无状态幂等）
 
-创作或改变品牌表达时，读取配置 profile 的 `context.md`；有 `brand-net.md` 时按 outline 的织网三问执行。局部校字、换单图或机械排版不重读整套创作资料。profile 由 `profile_config.py` 解析；未配置时使用 `profile.example/`，不复制个人资料。模板默认身份、色板和风格按 profile 与 style-routes.md，不从旧会话猜。
+所有命令支持 `--dir <文章目录>`（默认当前目录）：
 
-新文章用 `prep_writing.py` 聚合品牌与语料；创作或新配图方案只读近三篇相关摘要去重。金句库、作品库位置从 profile 解析，不能硬编码第二份。需要并行时读 orchestration.md；只有具体任务需要结构化输出合同才从 agent-contracts.md 索引读取对应一节；排障才读 visual-qa.md / layout-reference.md。
+```bash
+python3 "$SKILL/scripts/write.py" new "<选题名>" --mode essay|share|tutorial|news
+python3 "$SKILL/scripts/write.py" check                  # 防泄底与结构硬检（零文风干预）
+python3 "$SKILL/scripts/write.py" images --plan ...      # 委派 sansheng-image（>=4 张走 Batch 5 折）或纯 Python 水印压缩
+python3 "$SKILL/scripts/write.py" bgm                    # 按 profile music.command 生成主题曲与方向 A 封面
+python3 "$SKILL/scripts/write.py" podcast                # notebooklm-py 无弹窗或 drama3 生成 64k 单声道播客
+python3 "$SKILL/scripts/write.py" render                 # 排版微信 HTML + 一键复制预览页 preview.html
+python3 "$SKILL/scripts/write.py" draft                  # 微信草稿箱幂等创建 + 官方 draft/get 读回
+python3 "$SKILL/scripts/write.py" handoff                # 导出中立 publish-manifest.json 交给 sansheng-distribute
+python3 "$SKILL/scripts/write.py" finalize <永久链接>    # 作品库登记 + 音频上云 + 官网上线 + 朋友圈文案基线
+python3 "$SKILL/scripts/write.py" physical-archive       # SHA-256 复验搬运到永久归档目录
+```
 
-正文完成先运行 `pipeline.py preflight`，一次发现纯静态问题。不要等生图、音频都完成后才检查标题、章节、加粗、来源块和计划合法性。检查实现是唯一判据，入口不再复制完整检查清单。
+## 不可妥协的底线
 
-## 交付与收尾
-
-- 产物保存在当前文章目录，机器过程件放 `过程记录/`；`handoff-assets` 把需要手动上传的音频、封面放在文章第一层。
-- 草稿交付必须有当前版本的官方读回凭证；同一候选创建成功、读回失败时重试读回，不重复建草稿。
-- 报告草稿交付时附可复制朋友圈文案，按 publish.md 改写自动基线。用户只要朋友圈文案时直接写，不启动整篇流程。
-- `archive` 只是作品库登记；实体搬运用 `physical-archive`，不手动改 articles.md、作品看板等派生视图。
-- 正式发表后的完整任务以 `finalize` 和 `closeout-check` 为准；仅交草稿不冒称正式发表或官网已更新。
-
-中文正文使用 `--` 代替全角破折号；`「」` 中的作者批注按上下文执行，不能直接混入正文。「入囊」仅沉淀选题。普通短回复、代码文档、晨报、视频制作不启动本流程。
+1. **真实性**：绝不编造数字、日期、版本、引语或第一人称经历；缺事实就去搜，搜不到就删或明确说不知道。
+2. **授权与读回**：自动主链默认止于微信草稿箱（原创、赞赏、正式发布由作者完成）；草稿交付必须有官方读回凭证，失败复用 `_release-attempt.json`，不重复建稿；收到正式永久链接即触发 `finalize`。
+3. **标点约定**：中文正文中的破折号统一使用两个英文连字符 `--`（不出现全角 `——`）；`「」` 中的作者批注按上下文执行，不混入正文。
+4. **未启用即静默**：主题曲、播客、社媒分发与官网同步均为可选模块；profile 未配置时静默跳过，不在输出中制造噪声。

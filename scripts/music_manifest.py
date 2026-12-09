@@ -20,10 +20,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-try:
-    from .article_paths import process_file
-except ImportError:  # pragma: no cover - direct script execution
-    from article_paths import process_file
+def process_file(article_dir: Path, name: str, *, for_write: bool = False) -> Path:
+    """兼容读取旧版 `过程记录/` 下的过程文件，写入默认落文章根（已有 `过程记录/` 时沿用）。"""
+    root = Path(article_dir)
+    nested = root / "过程记录" / name
+    direct = root / name
+    if not for_write:
+        if direct.is_file():
+            return direct
+        if nested.is_file():
+            return nested
+        return direct
+    if nested.parent.is_dir() and nested.is_file():
+        return nested
+    return direct
 
 
 MUSIC_MANIFEST_FILE = "_music-manifest.json"

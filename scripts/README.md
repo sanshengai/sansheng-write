@@ -1,136 +1,33 @@
-# scripts/ 结构索引
+# scripts/ 模块索引（v4.0）
 
-两个引擎文件各 ~120KB、2400+ 行，是本 skill 的排版与质量门核心。本文件是它们的导航图。
-**2026-07-10 建档（F-4）**：源码内已插入分节锚点，只插注释行、未改任何代码行（AST 等价性已证）。
+v4.0 彻底移除旧版状态机、文风执法门、Node/jimp 依赖与多平台分发耦合。所有脚本均为纯 Python 3.10+ 确定性工具，无状态可随时单步重跑。
 
-## 怎么导航
+## 统一入口
 
-```bash
-grep -n "# ===== 【第" scripts/format_layout.py   # 一次性得到完整目录
-grep -n "# ===== 【第" scripts/contracts.py
-```
+- `write.py` -- 统一命令行入口，串联所有子命令：`new`、`check`、`images`、`bgm`、`podcast`、`render`、`draft`、`handoff`、`archive`、`finalize`、`physical-archive`。
 
-`【第` 是全库唯一 token，不与既有 `# ====` 装饰横幅冲突。
-**行号会随编辑漂移**，下表行号为 2026-07-10 基线；定位请用 `grep "def 函数名"` 或节锚点，别死记行号。
+## 按职责分组
 
----
-
-## format_layout.py -- 排版引擎（2434 行 / 20 节）
-
-把 `md_render.py` 输出的原始 HTML，清洗为满足 `references/layout.md` 规范的最终发布版。确定性、幂等。
-入口：`main()`（CLI）→ `run()`（编排各 `process_*` 阶段）。
-
-| 节 | 区块 | 说明 |
+| 分组 | 脚本 | 职责 |
 |---|---|---|
-| 1 | Design Tokens 品牌色令牌 | SSOT，被 `lint_templates.py` import 当调色板 |
-| 2-3 | log / article-meta 读取 | meta 值覆盖 argparse 命名空间 |
-| 4 | 模块10 预发布自检 `--check` | 铁律0 / 品牌色 / 组件完整性 |
-| 5 | 模块1 H2/H3 转换 | H2→PART 编号、H3→时间线 |
-| 6 | 模块2 表格品牌化 | 绿头 / 按内容算列宽 / section 版 CSS 表 / 横滑 / 术语卡 |
-| 7 | 模块3 导读栏注入 | purge 旧导读 + 孤儿 hero + body h1 后注入 |
-| 8 | 模块4 底部推荐+名片 | |
-| 9 | 模块5 品牌色全局替换 | legacy 蓝/红/灰 → 品牌绿 |
-| 10 | 模块6 清 AI 生图提示词 | |
-| 11 | 模块6.5 列表重排版 | 无序→绿箭头、有序→圆形编号徽章 |
-| 12 | 模块7 主题色重点文字 | `<mark>` / `***粗斜体***` → 品牌绿 |
-| 13 | 模块8 划重点卡片 | |
-| 14 | 模块8.5 结构组件 | stat 数字卡 / steps 步骤条 / compare 对比块 |
-| 15-16 | 模块9 导读引用块 / 模块11 微信兼容 | 图片圆角、`<p>` 强制 color |
-| 17 | 主流程 preflight | 排版前扫定稿致命缺陷、修图片路径反斜杠 |
-| 18 | 模块8.6 交付附件 | 生成 `_layout-decision.md` |
-| 19 | `run()` 主编排 | 契约门链（preflight + contracts 各 verify_*）→ 顺序调 process_* |
-| 20 | `main()` CLI | argparse；无 flag 默认 `--all` |
-
-### 函数索引
-
-| 节 | 行 | 函数 | 可见性 |
-|---|---|---|---|
-| 2 | 85 | `log` | 公开 |
-| 3 | 93 / 110 | `load_article_meta` / `apply_meta_to_args` | 公开 |
-| 4 | 139 / 265 | `check_all` / `print_check_results` | 公开 |
-| 5 | 290-371 | `_clean_h2_text` `_auto_split_h2_subtitle` `_build_part_h2` `_revert_part_h2` | 私有 |
-| 5 | 417 / 488 | `process_h2` / `process_h3` | 阶段 |
-| 6 | 763-900 | `_char_weight` `_text_px` `_parse_table_rows` `_column_needs_px` `_fit_widths_px` `_is_term_table` `_render_term_cards` `_render_section_table` | 私有 |
-| 6 | 736 | `process_table` | 阶段 |
-| 7 | 1014-1085 | `_purge_existing_lead` `_purge_orphan_hero_in_body` `_strip_body_h1` | 私有 |
-| 7 | 1099 | `process_lead` | 阶段 |
-| 8-13 | 1182 / 1246 / 1312 / 1353 / 1415 / 1485 | `process_footer` `process_colors` `process_prompts` `process_lists` `process_highlights` `process_takeaway` | 阶段 |
-| 14 | 1591 / 1626 / 1653 | `process_stat` / `process_steps` / `process_compare` | 阶段 |
-| 15-16 | 1692 / 1735 | `process_lead_quote` / `process_wechat_compat` | 阶段 |
-| 17 | 1795 / 1921 | `preflight_markdown` / `normalize_img_local_paths` | 公开 |
-| 18 | 1961-1996 | `_scan_md_structure` `_render_layout_facts` `write_layout_decision` | 混合 |
-| 19-20 | 2034 / 2367 | `run` / `main` | 入口 |
-
-> 所有 `process_*` 会被 `regression_baseline.py` 隔离 import 后逐一调用做纯变换比对 → 视为公开 API 表面，签名不得随意改。
-
----
-
-## contracts.py -- 契约门引擎（2264 行 / 17 节）
-
-各阶段的入场/出场校验与质量硬门。**不含任何 hex 色值**（已核实为 0）。
-
-| 节 | 门 | 说明 |
-|---|---|---|
-| 1 | tier-1 入场/出场校验 | `validate_bundle` / `validate_output` + 5 个 `_validate_*` |
-| 2 | 信息图集合门 P1.2 | 张数 / 构成 / 宽高比 / 体积 |
-| 3 | 调研集合门 P2.2 | url 归一 + 官方源判定 |
-| 4 | 内容增强集合门 P3.2 | 文本相似度阈值 |
-| 5 | 封面集合门 P4.2 | 候选数 / 比例容差 |
-| 6 | 审稿集合门 P5.2 | 最小角色数 |
-| 7 | 词性比例门 I31 | 形/副 vs 名/动 |
-| 8 | 加粗密度门 | |
-| 9 | 发布素材门 | |
-| 10 | 导读 lead 块门 | |
-| 11 | B-主门 AI 腔黑名单 | `_BLACKLIST_HARD` 被 `prep_writing.py` import |
-| 12 | B-软门 风格信号 | |
-| 13-15 | 半角标点门 / 产物 HTML 门 / H2 副标题对齐门 | |
-| 16 | 量化体检报告 | |
-| 17 | skill 自省日志 | `log_observation` -- 唯一「写盘」例外 |
-
-### 函数索引
-
-`class ContractError`(3) · `validate_bundle`(18) · `validate_output`(185) · `verify_infographic_set`(288) ·
-`verify_research_set`(542) · `verify_content_enhance_set`(773) · `verify_cover_set`(962) · `verify_review_set`(1126) ·
-`verify_pos_ratio`(1221) · `verify_bold_density`(1320) · `verify_publish_assets`(1415) · `verify_article_meta_lead`(1608) ·
-`verify_anti_ai_blacklist`(1801) · `audit_style_signals`(1888) · `verify_cjk_punctuation`(1982) · `verify_final_html`(2026) ·
-`verify_h2_subtitle_align`(2085) · `audit_quant_signals`(2160) · `log_observation`(2232)
-
-私有辅助：`_validate_*`(26-140) `_classify_aspect`(270) `_norm_url`(472) `_url_host`(489) `_host_matches`(499)
-`_is_official_source`(508) `_ce_norm`(708) `_longest_common_substr_len`(725) `_ce_tokens`(749) `_strip_for_scan`(1717)
-
----
-
-## scan_polish_signals.py -- 只读扫描软/硬门命中
-
-对数据目录（默认取 profile 解析结果）或单篇文章目录里的每篇 `定稿.md` 跑 `verify_anti_ai_blacklist`，打印 hard/soft 计数与最多 20 条抽样。不写盘、不改定稿。
-
-```bash
-python scripts/scan_polish_signals.py            # 默认扫 profile 数据目录
-python scripts/scan_polish_signals.py --dir <文章目录>
-```
-
-## 跨脚本契约（改动前必看）
-
-| 依赖 | 说明 |
-|---|---|
-| `lint_templates.py` → `import format_layout as F` | 复用 Design Tokens 常量作调色板 SSOT。**改令牌名会连带断 lint_templates** |
-| `prep_writing.py` → `from contracts import _BLACKLIST_HARD` | 私有常量实为跨脚本契约，改名要同步 |
-| `regression_baseline.py` P0 门 | `_git_guard("scripts/format_layout.py")` 断言工作树对 `BASE_REF`（默认 `main`）**零 diff**。改动 format_layout.py 后必须提交进 main，回归门才会恢复通过；重构分支上把 `REGRESSION_BASE_REF` 钉在分支起点 |
-| `format_layout.py` → `contracts` | try/except 双回退 import（含 sys.path.insert），两文件存在运行时软耦合 |
-| `validate_bundle` | 无生产调用者，但被 `tests/test_contracts.py` import，且属对外契约 -- **不是死代码，勿删** |
-
-## 品牌色台账（为 Phase 2 的 E-1 token 配置化预建档，本轮不改）
-
-`contracts.py`：0 处 hex，无需处理。
-
-`format_layout.py`（行号为 2026-07-10 基线）：
-
-| 类别 | 位置 | 处置 |
-|---|---|---|
-| **令牌常量（SSOT）** | 45 `BRAND_GREEN #2F6F8F`、48 `BRAND_GREEN_2 #7FB0C4`，及圆角/浅绿底/边框/文字五类令牌 | E-1 抽为机器可读 token 源 |
-| **legacy 检测/替换串（勿动）** | 198-204、1251、1256、1262、1266-1268（`#0F4C81` 蓝 / `#d14` 红 / `#f7f7f7` 灰） | 这些是**被清洗的目标值**，不是品牌值。tokenize 会破坏清洗逻辑 |
-| **内联漏网品牌绿（rgba 形式）** | 358、360 `rgba(47, 111, 143,…)`；1256 替换目标 `rgba(47, 111, 143,0.05)` | E-1 应改为由令牌派生 |
-| **中性色内联** | 365 `#333333`、550 `#ffffff`、778/788/1388/1639 `#fff`、1704/1718 `#666666`、1033 `#eef0f2`、1281 `rgba(0,0,0,0.1)` | E-1 纳入中性色令牌 |
-| **docstring 内提及（非可执行）** | 1419-1420 说明文字里的 `#7FB0C4` / `#2F6F8F` | 随文档更新即可，无行为影响 |
-
-> ⚠ E-1 的难点不在这里：品牌色还写死在 `templates/*.html` 静态模板、`generate_article_bgm.py` 的 AUDIO-CARD 串、以及发布命令的 `--color` 参数里。静态模板读不了 Python 常量，必须靠渲染期替换。详见开源改造执行计划 E-1。
+| 配置与体检 | `profile_config.py` | 三层配置解析（代码 / profile / data），零硬编码个人路径 |
+| | `setup_check.py` | 零 Node.js 环境体检，可选模块未配静默不打扰 |
+| | `setup.py` | 交互式可选模块配置引导（music / podcast / website） |
+| 防泄底与标点 | `checks.py` | 只抓出版级事故（空文件 / 占位符 / AI 追踪参数 / 缺图 / 不兼容格式 / `——` 破折号检查），**零文风干预** |
+| | `normalize_cjk_punctuation.py` | 标点机械归一化（保留代码与引用，支持 `--` 破折号模式） |
+| 配图与音频 | `image_tools.py` | Pillow 纯 Python 水印、微信压缩（WebP/AVIF→JPG ≤2MB）与 `sansheng-image` 批量/单张派发 |
+| | `bgm_tools.py` | 解析主题曲生成单，调外部 `music.command` + `music.cover_command`（方向 A 无字版画封面），写 `_music-manifest.json` 并插 `AUDIO-CARD` |
+| | `podcast_tools.py` | 双主持播客双引擎（`notebooklm-py` 无头 / `drama3` 外部命令），强制 `64k Mono` + `faststart`，绝不弹前台窗口 |
+| | `audio_cards.py` | 公众号双音频卡（主题曲 / 播客）单一 HTML 模板与幂等插入 |
+| | `music_manifest.py` | `_music-manifest.json` 校验与流媒体码率检查（`check_web_audio_delivery`） |
+| 排版与预览 | `md_render.py` | 内置纯 Python Markdown → HTML 渲染器（含 `_vendor/markdown_it`） |
+| | `format_layout.py` | 微信公众号 HTML 排版引擎（PART H2 / 时间线 H3 / 表格品牌化 / 导读栏 / 划重点 / 数字卡 / 步骤条 / 对比块 / 暗黑模式提醒 / 主题换皮） |
+| | `preview_wrap.py` | 生成离线可点「复制到公众号」的 `preview.html` |
+| | `lint_templates.py` | 校验 `templates/*.html` 与 `audio_cards.py` 色值/圆角/微信禁用 CSS |
+| 发布与归档 | `draft_publish.py` | 公众号草稿箱幂等创建（`_release-attempt.json` 防重）+ `draft/get` 官方读回校验 |
+| | `wechat_api.py` / `wechat_tunnel.py` | 微信公众号官方 API（原子 token 缓存、IP 白名单自动 SSH 隧道） |
+| | `handoff.py` | 导出纯 JSON `publish-manifest.json`（schema v4）与浅层素材包，供 `sansheng-distribute` 消费 |
+| | `works_registry.py` | 作品库 `works.yaml` 读写与原子更新 |
+| | `render_articles_md.py` / `render_works_dashboard.py` / `generate_recommend_html.py` | 派生 `articles.md`、离线作品看板与文末强相关推荐 HTML |
+| | `physical_archive.py` | 完结文章 SHA-256 核验与永久物理归档 |
+| | `tweet_evidence.py` | 推文原文与截图取证工具（按需调用） |

@@ -1,36 +1,19 @@
-# 品牌上下文（中性示例 -- 改成你自己的）
+# Brand Context (Example -- copy to your private profile and customize)
 
-> 写作 skill 每次启动的第一件事就是读本文。它回答三个问题：
-> **我是谁 / 我写给谁看 / 我怎么说话。**
-> 下面是一份填空模板，把方括号里的内容换掉。
+> Read this file and `voice-anchors.md` before drafting. Answer only three questions:
+> **Who am I / Who reads this / How do I talk.**
 
-## 我是谁
+## Who I am
 
-- **专栏 / 站点名**：[Your Column]
-- **作者**：[Your Name]
-- **一句话定位**：[我用 AI 做内容，也用 AI 造工具，把过程写下来]
-- **主阵地**：[https://example.com]
+- **Column / Site**: Example Column (https://example.com)
+- **Author**: A practitioner writing about hands-on projects and real trade-offs.
 
-## 我写给谁看
+## Who reads this
 
-- **读者画像**：[受过高等教育、非技术专业、会用 AI 聊天但没真正让 AI 干过活的人]
-- **他们的痛点**：[知道 AI 很强，但不知道从哪下手；试过几次，觉得"也就那样"]
-- **他们不需要什么**：[名词科普、行业前景、宏大叙事]
+- **Audience**: Thoughtful generalists who want concrete workflows and honest conclusions, not hype or academic hedging.
 
-## 我怎么说话
+## How I talk
 
-- **人称**：第一人称「我」，把读者当同路人，不当学生
-- **姿态**：讲教训不讲功绩；不立权威，先把自己写笨
-- **禁区**：不用感叹号堆情绪；不用"我们都知道"绑架读者；不写没有下一步动作的结尾
-- **默认风格路由**：`example-author`（见 `corpus/authors/`）
-
-## 对话约定
-
-- 「」内是批注不是正文：指令类直接执行，参考类当上下文
-- 标了「素材」的内容归入素材分拣
-- 需要核实的事实直接去搜，不要反复问我
-
-## 视觉
-
-- 唯一强调色见 `brand.yaml` 的 `colors.primary`（改样式一律改那里，别在模板里写死 hex）
-- 破折号统一用两个英文连字符 `--`
+- First-person, eye-level, direct, grounded in real observations.
+- Use `--` instead of fullwidth `——` for Chinese dashes.
+- State sources naturally in prose ("according to docs", "in my test") without piling defensive disclaimers at the end of every paragraph.

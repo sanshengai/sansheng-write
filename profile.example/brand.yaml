@@ -1,266 +1,73 @@
-# ============================================================================
-#  品牌 profile -- 中性示例值。复制整个 profile.example/ 改成你自己的，
-#  然后 export SANSHENG_WRITE_PROFILE_DIR=/path/to/your/profile
-#
-#  这里放「私有但非密」的东西：配色、署名、身份卡、语料指针。
-#  API key 不放这里 —— 那是 .env 的事（见 .env.example）。
-# ============================================================================
+# Example neutral profile (copy to your own private directory and set SANSHENG_WRITE_PROFILE_DIR)
+# Secrets (API keys, app secrets) NEVER belong here -- put them in .env or environment variables.
 
-# 站点/专栏名。出现在排版产出的页脚、封面署名、发布命令的 --author。
-name: "Your Column"
-author: "Your Name"
-tagline: "一个用 AI 写作的人"
+name: "My Column"
+author: "Author"
+tagline: "Practical notes from real work"
+theme: "slate"
 
-# 主题：留空用下面的 colors；填 themes/ 下的文件名可整套换皮
-# 内置：slate（默认，钢青）/ ink（近墨黑）/ sage（草木绿）/ jade（青玉绿）/ amber（琥珀赭）/ plum（梅子紫）
-theme: ""
-
-# ============================================================================
-#  设计令牌（Design Tokens）-- 排版引擎渲染期会把默认值替换成这里的值
-#  改一处，全局生效：HTML 组件模板、format_layout.py、发布命令 --color 统一读它
-# ============================================================================
 colors:
-  primary: "#2F6F8F"            # 一级强调：H3 / 表头 / 重点文字 / 一级标识
-  secondary: "#7FB0C4"          # 二级强调：次级标识 / 辅助强调（同色系偏浅）
-  primary_deep: "#245a75"       # 主色深一档（渐变用）
-  primary_soft: "rgba(47, 111, 143,0.05)"   # 强调卡底（极弱通透层）
-  row_tint: "rgba(47, 111, 143,0.03)"       # 表格交替行（最淡）
-  surface_soft: "#f2f7f9"       # 容器模块底（深读 / 链接 / 音乐卡）
-  surface_inset: "#eaf1f5"      # 内嵌 URL / 图标框
-  surface: "#eef0f2"            # 内分隔线 / 表格行分隔
-  border_card: "#d7e3ea"        # 卡片 / 模块外框
-  text_strong: "#333333"        # 正文
-  text_title: "#26333a"         # 深色标题 / 引文
-  text_mute: "#8a929a"          # 副标题 / 说明 / 出处
-  text_link: "#4a6b7a"          # URL 文字
-
-# ============================================================================
-#  视觉配方 -- 生图 Prompt 与最终图片的机器合同
-#  montage-evidence 等可配置配方仍会绑定品牌色；warm-light-clay 是产品签名视觉，
-#  固定在 scripts/visual_contracts.py，私有 profile 无权覆盖。
-# ============================================================================
-visual:
-  default_profile: "warm-light-clay"
-  profiles:
-    montage-evidence:
-      style: "montage-evidence"
-      background: "#0E0E10"
-      accent: "brand-primary"
-      neutrals: ["#FFFFFF", "#141416", "#161618", "#1A1A1A", "#1F1F25"]
-      layout: "left-50-gap-6-right-44"
-      material: "flat-vector editorial object with thin physical depth and same-hue halftone"
-      lighting: "one upper-left 45-degree key light; all soft shadows fall lower-right"
-      required_visual_traits:
-        - "unified deep-charcoal canvas"
-        - "left text area and right evidence collage"
-        - "one subdued uppercase English ghost line behind the headline, white at roughly 8%-14% opacity, no larger than the headline, over a low-contrast abstract background"
-        - "one dominant emblematic object attributable to this article's subject at thumbnail size, with two or three smaller evidence badges"
-        - "quiet near-black low-contrast pill for article tags with a hairline accent border, clearly softer than headline and subtitle"
-      forbidden_visual_traits:
-        - "bright or photographic collage"
-        - "people, faces or hands"
-        - "centered or bottom-aligned poster title"
-        - "hard split-color panels"
-        - "neon, chrome, glassmorphism or glossy reflections"
-        - "brand text, account name, issue number or signature"
-
-    # warm-light-clay 不在 profile 中：它是公开 Skill 的签名视觉，固定在
-    # scripts/visual_contracts.py，避免私有主题色或 Baoyu 更新静默改掉品牌画风。
-
-    morandi-journal:
-      style: "morandi-journal"
-      background: "#F5F0E6"
-      accent: "#7BA3A8"
-      neutrals: ["#D4956A", "#4A4540", "#F5E6C8"]
-      material: "hand-drawn doodle with organic imperfect ink lines and subtle warm paper texture"
-      lighting: "flat editorial light; warm and cozy, never photographic"
-      required_prompt_groups:
-        - ["hand-drawn doodle", "手绘 doodle"]
-        - ["warm Morandi", "莫兰迪柔色"]
-        - ["washi tape", "和纸胶带"]
-        - ["bullet journal", "手账"]
-      forbidden_prompt_terms:
-        - "photorealistic"
-        - "stock illustration"
-        - "strict grid"
-        - "pure white background"
-        - "flat vector icons"
-        - "corporate"
-      required_visual_traits:
-        - "hand-drawn doodle illustrations with organic imperfect ink lines"
-        - "warm cream background with muted sage, terracotta and pale-yellow accents"
-        - "washi tape, dotted frames, curved arrows and rounded note cards"
-        - "clear handwritten-style hierarchy with highly legible Chinese"
-        - "clean-sketch bullet-journal variant with restrained decoration"
-      forbidden_visual_traits:
-        - "photographic or stock-image collage"
-        - "aged parchment, torn-paper scrapbook or watercolor scene panels"
-        - "flat vector icon system or rigid corporate grid"
-        - "pure white background"
-        - "digital dashboard, neon or metallic surface"
-      thresholds:
-        mean_luma_min: 178
-        dark_pixel_luma: 80
-        dark_pixel_ratio_max: 0.12
-        mean_saturation_max: 0.32
+  primary: "#2F6F8F"
+  secondary: "#7FB0C4"
+  primary_deep: "#245a75"
+  primary_soft: "rgba(47,111,143,0.05)"
+  row_tint: "rgba(47,111,143,0.03)"
+  surface_soft: "#f2f7f9"
+  surface_inset: "#eaf1f5"
+  surface: "#eef0f2"
+  border_card: "#d7e3ea"
+  text_strong: "#333333"
+  text_title: "#26333a"
+  text_mute: "#8a929a"
+  text_link: "#4a6b7a"
 
 radius:
-  sm: "6px"                 # 序号块 / 图标底 / URL 框
-  media: "8px"              # 图片 / 缩略图
-  card: "10px"              # 卡片 / 表格 / 链接卡
-  module: "12px"            # 大模块（导读 / 深读）
-  pill: "999px"             # 胶囊（标签 / 徽章）
+  sm: "6px"
+  media: "8px"
+  card: "10px"
+  module: "12px"
+  pill: "999px"
 
-# ============================================================================
-#  身份卡 -- 排版产出的「关注卡片」需要。
-#  🔴 下面全是明显假值，发布前**必须**改成你自己的，否则页脚会渲染出占位内容。
-#  biz_id / headimg 的取法：打开你公众号**任一篇已发文章**的网页版，地址栏或页面源码里
-#  复制 __biz= 后面的值（含 = padding）即 biz_id；源码搜 headimg 即头像 URL。
-#  （后台「账号详情」页并不直接展示这两个值。）
-# ============================================================================
 identity:
-  platform: "wechat"                    # wechat | none
-  nickname: "YOUR_ACCOUNT_NAME"         # 必须改
-  logo_text_allowlist: []               # 官方 Logo 自带的固定英文/缩写，逐项白名单
-  alias: "YOUR_ACCOUNT_ALIAS"           # 必须改
-  biz_id: "REPLACE_WITH_YOUR_BIZ_ID"    # 必须改（公众号 biz，base64）
-  headimg: ""                           # 必须改（头像 URL；留空则不渲染头像）
-  signature: "一句话简介"                 # 必须改
+  platform: "wechat"
+  nickname: "Example Column (replace with yours)"
+  alias: "example_account"
+  biz_id: "EXAMPLE_BIZ_ID_REPLACE_ME"
+  headimg: ""
+  signature: "Replace with your column tagline"
   site: "https://example.com"
 
-# ============================================================================
-#  写作偏好
-# ============================================================================
 writing:
-  # 风格路由：指向 corpus/authors/<name>.compact.md
-  # 公开仓只带一套虚构示例（example-author）。要长出你的风格，请自建手册，
-  # 方法见 corpus/authors/README.md（教你怎么从喜欢的作者作品逆向出手册）。
-  default_style: "example-author"
-  # 无自备语料时，注入仓内原创的「人味示例集」做基础去 AI 味兜底
-  fallback_voice_samples: true
-  # 单篇加粗口号式金句上限
-  max_bold_slogans: 2
-  # 日更类文章的标题前缀：命中的不进「推荐阅读」卡片池（日报会淹没推荐位）
-  # 留空 [] 则不过滤
+  default_mode: "essay"          # essay | share | tutorial | news
+  dash_style: "--"               # use "--" instead of fullwidth em-dash
+  voice_anchors: "voice-anchors.md"
   daily_title_prefixes: []
-  # 发布后·朋友圈文案的固定引流尾巴（见 references/publish.md「发布后·朋友圈文案」节）。
-  # 写你自己的官网 + 一句价值 CTA，把读者引去自有阵地；留空则朋友圈文案不带固定尾巴。
-  # 官网地址在上面 identity.site；这里写「把读者引过去」的那句话。
-  moments_cta: ""
+  moments_cta: "More notes -> example.com"
 
-# ============================================================================
-#  发布默认（可选）
-#  「阅读原文」= 微信 draft/add 的 content_source_url（点「阅读原文」后跳转的 URL）。
-#  发布时 references/publish.md 据此解析 baoyu-post-to-wechat 的 --source-url。
-#  单篇要覆盖：在该文 article-meta.yaml 写 source_url: <url|treasure|default>。
-#  两个都留空则不设「阅读原文」（保持微信默认）。
-# ============================================================================
 publish:
-  source_url_default: "https://example.com"     # 「阅读原文」默认指向（一般填你官网首页）
-  source_url_treasure: ""                        # 工具 / 仓库 / 资源类文章的专属去向（可留空）
-  # 可选：finalize 在归档验证通过后自动执行。支持 {code}/{article_dir}/{wechat_url}。
-  website_command: ""
-  # 相对路径命令的工作目录；也可用 SANSHENG_WRITE_WEBSITE_CWD 覆盖。
+  source_url_default: "https://example.com"
+  website_command: ""            # optional: e.g. "python3 scripts/publish_article.py {code}"
   website_cwd: ""
 
-# ============================================================================
-#  主题曲与封面自动生成（可选，默认关闭）
-#  1) 配了 command 后，BGM 阶段可直接运行：
-#       python scripts/generate_article_bgm.py "<文章目录>" --brief "<文章目录>/MiniMax-主题曲生成单.md"
-#     脚本从生成单读出歌名 / 风格提示词 / 歌词，调用你自备的生成器（本地显卡、云端 GPU、
-#     其他开源模型皆可），校验产物后写 _music-manifest.json 并插音频卡。
-#     命令占位符：{prompt_file} {lyrics_file} {output} {duration} {seed}
-#     也可用环境变量 SANSHENG_WRITE_MUSIC_COMMAND 覆盖。留空 = 维持网页手动生成。
-#     provider / model / mode 原样写进来源契约，请如实填写实际生成器。
-#  2) 配了 cover_command 后，audio_covers.py / handoff-assets 生成主题曲封面时自动走你自备的
-#     封面命令（留空 = 走默认生图链，产出无字编辑版画纸感 1:1 封面）。
-#     命令占位符：{stage} {output} {title} {song} {motif} {palette} {prompt_file}
-#     也可用环境变量 SANSHENG_WRITE_MUSIC_COVER_COMMAND 覆盖。
-#     cover_stages 默认只接管 theme_cover；填 ["theme_cover", "podcast_cover"] 可同时接管播客封面。
-# ============================================================================
+# Optional modules -- leave blank/disabled to keep silent
+visual:
+  stylebook:
+    cover: ""
+    body: ""
+
 music:
   command: ""
   cover_command: ""
-  # cover_stages: ["theme_cover"]
-  # cover_blind_match: false
-  provider: ""
-  model: ""
-  mode: ""
+  cover_stages: ["theme_cover", "podcast_cover"]
   default_duration: 180
 
-# 人工检查点闸门（可选）：想在关键节点停下来人工确认、防前期出错导致全链返工，就打开这里。
-#   blueprint = 大纲 + 5 标题候选排序 + 开头候选一包交付后硬停等拍板（开头盲选并入此闸）
-#   draft     = 定稿（磨稿 + 双外审修复后）硬停等审读；之后配图→BGM→排版→草稿箱仍全自动
-# 未配置 = 全自动（唯一停顿 = 开头盲选）。启用后 pipeline.py verify outline/writing 会硬查
-# _blueprint-approval.md / _draft-approval.md 锚点（作者拍板记录，防跨会话静默跳闸）。
-# workflow:
-#   checkpoints: [blueprint, draft]
+podcast:
+  enabled: false
+  engine: "notebooklm"           # notebooklm | drama3
+  audio_bitrate: "64k"
+  audio_channels: 1
 
-# ============================================================================
-#  一稿多投分发层（可选）—— 微信草稿箱之后的第二段链路
-#  引擎 scripts/distribute.py，方法论 references/distribute.md。
-#  这里的值是「私有但非密」（账号名、主机、目录），跟品牌 token 同层放 profile；
-#  真正的密钥仍然只走 .env，永远不写进本文件。
-#  未配置本段 = 所有渠道未启用，distribute 不会做任何事。
-# ============================================================================
-# distribute:
-#   channels:
-#     # ---- 小红书图文：CDP 开浏览器填好内容，最后一下由你点「发布」----
-#     xhs:
-#       enabled: false
-#       account: "你的小红书账号名"
-#       # 驱动创作服务平台网页端的发布脚本（自备）。小红书没有开放 API，
-#       # 但网页端可以被 CDP 驱动——所以不是"只能手动复制粘贴"。
-#       post_script: "/abs/path/to/xiaohongshu-post.ts"
-#       title_max: 20          # 平台标题上限
-#       body_max: 1000         # 正文上限（含标签）
-#       tag_min: 4
-#       image_min: 6           # 轮播图张数区间，见 xhs-storyboard.md
-#       image_ideal: 9
-#       image_max: 16
-#
-#     # ---- 微博：走 baoyu-post-to-weibo 的 Chrome CDP ----
-#     weibo:
-#       enabled: false
-#       account: "你的微博账号名"
-#       # 留空则自动在 baoyu 插件缓存里递归查 weibo-post.ts
-#       # （那个目录名带版本 hash，写死必然在插件升级后失效）
-#       post_script: ""
-#       lead_max: 140          # 首段先独立交付结论；不是全文上限
-#       body_max: 5000         # 正文硬上限；建议按内容控制在 300-1200 字
-#       tag_min: 2
-#       image_min: 4
-#       image_ideal: 9         # 完整九宫格
-#       image_max: 9           # 必须来自 dist/weibo/images/ 的 1:1 专属图
-#
-#     # ---- X（Twitter）文章：走登录态 Chrome 的文章编辑器，见 references/x-article.md ----
-#     x:
-#       enabled: false
-#       article_url_template: "https://example.com/articles/{code}/"   # 文末「网页版全文」；{code} = 小写作品编号；留空不放
-#       podcast_show_url: ""            # 小宇宙节目主页；有播客的篇目会按 episode_prefix + 标题匹配单集，留空不放
-#       podcast_episode_prefix: "深聊 | "
-#       tail_line: ""                   # 文末署名行，留空不放
-#       cdp: "http://127.0.0.1:9333"    # Chrome 远程调试端口；探不到会用 chrome_profile 自动拉起
-#       chrome_profile: ""              # 已登录 X 的 Chrome user-data-dir；留空则用 baoyu-skills 的共享 profile
-#
-#     # ---- 播客：NotebookLM 生成音频 → 自建 RSS → 平台侧抓取 ----
-#     podcast:
-#       enabled: false
-#       # true = finalize 完成归档/官网后自动生成音频并推送 RSS；
-#       # false = 只生成分发计划，之后由你另行运行 generate/publish。
-#       # NotebookLM 登录失效时仍可能需要在真实浏览器运行一次 nlm login。
-#       auto_after_finalize: false
-#       # true = 在公众号草稿的导读后加入同级「播客版」卡片；此时 podcast-pregen
-#       # 会成为 release-to-draft 前置硬门。必须显式开启，旧 profile 不追溯。
-#       wechat_embed: false
-#       channel_title: "你的节目名"
-#       feed_base_url: "https://podcast.example.com"   # feed.xml 与音频的公网前缀
-#       episodes_dir: ""       # 音频落盘目录（本机或远端挂载点）
-#       feed_command: ""       # 重建 feed.xml 的命令；支持 {audio}/{date}
-#       focus_prompt: ""       # 主持风格提示词文件路径（决定节目调性，必须自备）
-#       episode_title_max: 60
-#       # 文章标题若自带分类前缀（「洞察 | 正文标题」），套上单集前缀后会变成
-#       # 「深聊 | 洞察 | 正文标题」两道竖线。列出你自己的分类词即可去掉。
-#       # 只精确匹配你列出的词，不做模式猜测——留空就完全不改标题。
-#       episode_title_strip_prefixes: []
-#       shownotes_max: 800
+distribute:
+  delegated_to: "sansheng-distribute"
+  shared_image_aspect: "3:4"
+  channels: {}

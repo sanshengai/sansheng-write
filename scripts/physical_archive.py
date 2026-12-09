@@ -97,7 +97,7 @@ def _validate_source(source: Path) -> Path:
         raise PhysicalArchiveError(
             f"文章目录名必须是“编号-选题”：{source.name!r}"
         )
-    missing = [name for name in (".state.json", "article-meta.yaml") if not (source / name).is_file()]
+    missing = [name for name in ("article-meta.yaml",) if not (source / name).is_file()]
     if missing:
         raise PhysicalArchiveError(
             "文章目录缺少身份文件，拒绝删除或搬运：" + "、".join(missing)
@@ -147,11 +147,8 @@ def _remove_owned_stage(stage: Path, archive_root: Path) -> None:
 
 
 def _write_receipt(target: Path, receipt: dict[str, Any]) -> None:
-    try:
-        from .article_paths import process_file
-    except ImportError:  # pragma: no cover - direct script execution
-        from article_paths import process_file
-    final = process_file(target, RECEIPT_FILE, for_write=True)
+    nested_dir = target / "过程记录"
+    final = (nested_dir / RECEIPT_FILE) if nested_dir.is_dir() else (target / RECEIPT_FILE)
     temp = final.parent / f".{RECEIPT_FILE}.{uuid.uuid4().hex}.tmp"
     temp.write_text(
         json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",

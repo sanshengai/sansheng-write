@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{TITLE}} -- 公众号排版预览</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 72px 16px 48px; background: #f4f6f8; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; color: #222; }
+    .toolbar { position: fixed; top: 0; left: 0; right: 0; z-index: 999; display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; background: rgba(255,255,255,0.95); border-bottom: 1px solid #e2e8f0; backdrop-filter: blur(8px); }
+    .toolbar-title { font-size: 14px; font-weight: 600; color: #334155; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60vw; }
+    .toolbar-actions { display: flex; gap: 10px; align-items: center; }
+    .btn { appearance: none; border: 0; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; background: #0E926F; color: #fff; }
+    .btn:hover { opacity: 0.92; }
+    .btn.secondary { background: #e2e8f0; color: #334155; }
+    .status { font-size: 12px; color: #0E926F; }
+    .phone-frame { max-width: 680px; margin: 0 auto; background: #fff; border-radius: 14px; box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08); padding: 28px 22px; }
+    .phone-frame.mobile { max-width: 414px; padding: 18px 14px; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="toolbar-title">{{TITLE}}</div>
+    <div class="toolbar-actions">
+      <span id="copy-status" class="status"></span>
+      <button class="btn secondary" type="button" onclick="document.getElementById('stage').classList.toggle('mobile')">切换手机宽度</button>
+      <button class="btn" type="button" onclick="copyForWechat()">复制到公众号</button>
+    </div>
+  </div>
+  <main id="stage" class="phone-frame">
+    <div id="wechat-content"><!--WECHAT_CONTENT--></div>
+  </main>
+  <script>
+    async function copyForWechat() {
+      const node = document.getElementById('wechat-content');
+      const status = document.getElementById('copy-status');
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        const ok = document.execCommand('copy');
+        sel.removeAllRanges();
+        status.textContent = ok ? '已复制，直接到公众号编辑器 ⌘/Ctrl+V 粘贴' : '请手动全选正文复制';
+      } catch (err) {
+        status.textContent = '复制失败：' + err;
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,29 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""setup.py -- 交互式配置引导：问清你要哪些可选功能，只收集那些功能需要的东西。
+"""setup.py -- 交互式配置引导（v4.0）：只收集你启用的可选模块配置。
 
     python scripts/setup.py
 
-**主线功能（选题 / 大纲 / 正文 / 改稿 / 标题 / 排版）不需要跑这个。**
-装完 `pip install pyyaml` 就能用，本脚本只管可选模块。
+主线功能（选题 / 大纲 / 正文 / 冷读改稿 / 标题 / 微信排版与预览）不需要运行本脚本。
+本脚本只管三个可选扩展：主题曲与版画封面（music）、双引擎播客（podcast）、官网同步（website）。
+多平台分发（小红书 / 微博 / X）已拆至独立的 `sansheng-distribute` Skill。
 
-设计约束（见发布规约 optional-features.md）：
-  · 可选模块默认关闭，未启用时在别处完全静默
-  · 只问已选模块所需的配置，不问用不到的
-  · 已经配好的不重复问，第二次跑是「改配置」不是「从头来」
-  · 密钥只写 .env，其余写 profile —— 沿用三层分离，不因为是引导就混着写
-  · 非交互环境（CI / 管道）打印待办清单后退出，不阻塞
-
-永远不打印任何密钥的值。
+永远不打印任何密钥的值；密钥放 `~/.config/sansheng-write/wechat.env`，本脚本只写 profile `brand.yaml`。
 """
 from __future__ import annotations
 
-import os
+import io
 import sys
 from pathlib import Path
+from typing import Any
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
-SKILL_DIR = SCRIPTS_DIR.parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
@@ -36,46 +30,46 @@ import profile_config as pc  # noqa: E402
 
 OK, DOT = "✅", "·"
 
-
-# ===== 模块目录 =====
-# 每个条目就是 README「可选功能」章要写的四件事，此处是单一真源。
-
-MODULES = [
+MODULES: list[dict[str, Any]] = [
     {
-        "key": "xhs",
-        "name": "小红书图文",
-        "what": "把定稿围绕一个传播命题重编成 6-10 张 3:4 轮播图文，开浏览器填好，你点「发布」",
-        "need": "小红书账号 + 一个能驱动创作服务平台网页端的发布脚本（自备）",
-        "without": "完全不影响写作与公众号发布",
+        "key": "music",
+        "section": "music",
+        "name": "文章主题曲与版画封面",
+        "what": "按主题曲生成单自动调外部音乐引擎出歌、出方向 A 无字版画封面并写入 AUDIO-CARD",
+        "need": "自备外部音乐生成命令（如 Colab Music3 / MiniMax CLI）或手工上传 MP3；可选封面命令",
+        "without": "完全不影响写作、配图、排版与公众号草稿箱",
         "fields": [
-            ("post_script", "发布脚本的绝对路径（.ts）", True),
-        ],
-    },
-    {
-        "key": "weibo",
-        "name": "微博",
-        "what": "生成完整微博正文与 4-9 张 1:1 专属图，开浏览器填好，你点「发送」",
-        "need": "微博账号；发布脚本可自动发现（baoyu-post-to-weibo）",
-        "without": "完全不影响写作与公众号发布",
-        "fields": [
-            ("post_script", "发布脚本路径（留空=自动查找）", False),
+            ("command", "外部音乐生成命令模板（支持 {prompt_file} {lyrics_file} {output} {duration} {seed}；留空=手工接入 MP3）", False),
+            ("cover_command", "方向 A 无字版画封面命令模板（支持 {motif} {palette} {output}；留空=跳过）", False),
+            ("provider", "音乐提供方标识（如 minimax-colab / external）", False),
+            ("model", "音乐模型标识（如 music-3）", False),
         ],
     },
     {
         "key": "podcast",
-        "name": "播客（RSS）",
-        "what": "把定稿做成双主持音频，复用到公众号、官网与自己的 RSS",
-        "need": "NotebookLM 登录态、ffmpeg、一台放 mp3 与 feed.xml 的主机（可 SSH）",
-        "without": "完全不影响写作与公众号发布",
+        "section": "podcast",
+        "name": "双主持播客（双引擎，不弹前台窗口）",
+        "what": "从定稿生成 64k 单声道 MP3 + faststart M4A 双主持播客，支持 notebooklm-py 无头或自备 Drama 3 命令",
+        "need": "ffmpeg + notebooklm-py 登录态（或自备 drama3_command）",
+        "without": "完全不影响写作、排版与公众号草稿箱",
         "fields": [
-            ("focus_prompt", "主持风格提示词文件路径", True),
-            ("remote_host", "feed 主机（如 user@host）", True),
-            ("remote_episodes_dir", "主机上放 mp3 的目录", True),
-            ("feed_rebuild_command", "主机上重建 feed.xml 的命令", True),
+            ("engine", "默认引擎（notebooklm 或 drama3）", False),
+            ("drama3_command", "Drama 3 外部命令模板（支持 {source_file} {output} {title}；用 notebooklm 可留空）", False),
+            ("focus_prompt", "播客主持风格提示词（单行或提示词文件路径，可留空）", False),
         ],
         "switches": [
-            ("auto_after_finalize", "取得正式链接后自动推送 RSS？", False),
-            ("wechat_embed", "公众号导读后也放同级播客音频卡？", False),
+            ("wechat_embed", "在公众号定稿里自动插入播客音频卡？", False),
+        ],
+    },
+    {
+        "key": "website",
+        "section": "publish",
+        "name": "独立网站一键同步",
+        "what": "`write.py finalize` 录入正式链接后，自动把定稿与媒体同步到你的个人网站",
+        "need": "一条接受 `{code}` 参数的网站同步命令（如 `python3 web/scripts/publish_article.py {code} --json`）",
+        "without": "完全不影响写作、排版、公众号草稿箱与本地作品台账",
+        "fields": [
+            ("website_command", "网站同步命令模板（支持 {code} {article_dir}）", True),
         ],
     },
 ]
@@ -110,22 +104,76 @@ def _ask_text(prompt: str, current: str = "") -> str:
 
 
 def _profile_writable() -> Path | None:
-    """只允许写自己的 profile，绝不改仓内 profile.example。
-
-    example 是给所有人看的中性默认，往里写个人配置既污染仓库，
-    也会在下次 git pull 时冲突。
-    """
     if pc.using_example_profile():
         return None
     return pc.profile_dir() / "brand.yaml"
 
 
-def _print_module(m: dict, enabled: bool) -> None:
+def _current_state(brand_cfg: dict[str, Any], mod: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+    sec = brand_cfg.get(mod["section"]) or {}
+    if mod["key"] == "music":
+        enabled = bool(sec.get("command") or sec.get("cover_command"))
+        return enabled, sec
+    if mod["key"] == "podcast":
+        enabled = bool(sec.get("enabled") or sec.get("drama3_command"))
+        return enabled, sec
+    if mod["key"] == "website":
+        enabled = bool(sec.get("website_command"))
+        return enabled, sec
+    return False, {}
+
+
+def _print_module(m: dict[str, Any], enabled: bool) -> None:
     mark = OK if enabled else DOT
     print(f"\n{mark} {m['name']}" + ("（已启用）" if enabled else ""))
     print(f"    能做什么：{m['what']}")
     print(f"    需要你提供：{m['need']}")
     print(f"    不启用会怎样：{m['without']}")
+
+
+def _write_profile(target: Path, updates: dict[str, dict[str, Any]]) -> bool:
+    """仅在安装 ruamel.yaml 时就地改写（保留注释）；否则打印 YAML 片段由用户手动粘贴。"""
+    try:
+        from ruamel.yaml import YAML  # noqa: PLC0415
+    except ImportError:
+        _print_snippet(target, updates)
+        return False
+
+    yaml_rt = YAML()
+    yaml_rt.preserve_quotes = True
+    data: dict[str, Any] = {}
+    if target.is_file():
+        with target.open(encoding="utf-8") as f:
+            data = yaml_rt.load(f) or {}
+
+    for section, vals in updates.items():
+        slot = data.setdefault(section, {})
+        for k, v in vals.items():
+            slot[k] = v
+
+    backup = target.with_suffix(target.suffix + ".bak")
+    if target.is_file():
+        backup.write_bytes(target.read_bytes())
+
+    buf = io.StringIO()
+    yaml_rt.dump(data, buf)
+    target.write_bytes(buf.getvalue().encode("utf-8"))
+    if backup.exists():
+        print(f"  （原文件已备份到 {backup.name}）")
+    return True
+
+
+def _print_snippet(target: Path, updates: dict[str, dict[str, Any]]) -> None:
+    import yaml
+
+    print()
+    print("  ⚠ 未安装 ruamel.yaml，为避免抹掉 profile 注释，本次不直接写盘。")
+    print(f"    请安装 `pip install ruamel.yaml` 后重跑，或将下面片段粘进 {target}：")
+    print()
+    snippet = yaml.safe_dump(updates, allow_unicode=True, sort_keys=False, width=100)
+    for line in snippet.splitlines():
+        print("      " + line)
+    print()
 
 
 def main() -> int:
@@ -134,147 +182,90 @@ def main() -> int:
     except pc.WorkspaceBindingError as exc:
         print(f"  ❌ 工作区绑定失败：{exc}")
         return 2
+
     print("=" * 64)
-    print("  sansheng-write 配置引导")
+    print("  sansheng-write v4.0 可选模块配置引导")
     print("=" * 64)
     print()
-    print("  主线功能（选题 / 大纲 / 正文 / 改稿 / 标题 / 排版）**不需要任何配置**，")
-    print("  装完依赖就能用。下面问的全是可选模块，不要就一路回车跳过。")
+    print("  主线功能（选题 / 大纲 / 正文 / 冷读改稿 / 标题 / 微信排版与预览）零配置可用。")
+    print("  下面仅引导可选扩展，不需要就一路回车跳过。")
 
     target = _profile_writable()
     if target is None:
         print()
-        print("  ⚠ 当前跑在仓内 profile.example 上，不能往里写个人配置。")
-        print("    先复制一份属于你自己的 profile：")
+        print("  ⚠ 当前运行在仓内 profile.example 上，不能写入个人配置。")
+        print("    请先复制一份你自己的 profile：")
         print()
         print("      cp -r profile.example ~/my-write-profile")
         print("      export SANSHENG_WRITE_PROFILE_DIR=~/my-write-profile")
         print()
-        print("    然后重新运行本脚本。")
         return 2
 
-    current = {m["key"]: pc.distribute_channel(m["key"]) for m in MODULES}
-
+    brand_cfg = pc.brand()
     if not _interactive():
-        # 非交互环境不阻塞，打印清单让人知道该配什么
         print()
-        print("  检测到非交互环境，改为打印待办清单：")
+        print("  检测到非交互环境，改为打印可选模块清单：")
         for m in MODULES:
-            on = bool(current[m["key"]].get("enabled"))
+            on, _ = _current_state(brand_cfg, m)
             print(f"    [{'x' if on else ' '}] {m['name']}：{m['what']}")
-            if not on:
-                for f, desc, req in m["fields"]:
-                    if req:
-                        print(f"          需要 {f} -- {desc}")
         print()
-        print(f"  在交互式终端里跑 `python {Path(__file__).name}` 完成配置。")
+        print("  在交互式终端运行 `python3 scripts/setup.py` 完成配置。")
         return 0
 
-    chosen: dict[str, dict] = {}
+    updates: dict[str, dict[str, Any]] = {}
+    turned_on: list[str] = []
+
     for m in MODULES:
-        was_on = bool(current[m["key"]].get("enabled"))
+        was_on, cur = _current_state(brand_cfg, m)
         _print_module(m, was_on)
-        if not _ask_yes_no("启用？", default=was_on):
-            chosen[m["key"]] = {"enabled": False}
+        if not _ask_yes_no("启用或更新？", default=was_on):
+            if m["key"] == "podcast":
+                updates.setdefault("podcast", {})["enabled"] = False
             continue
 
-        vals: dict = {"enabled": True}
+        sec_vals: dict[str, Any] = {}
+        ok = True
         for field, desc, required in m["fields"]:
-            got = _ask_text(desc, str(current[m["key"]].get(field) or ""))
+            got = _ask_text(desc, str(cur.get(field) or ""))
             if required and not got:
-                print(f"    ⚠ {field} 是必填，缺了这个模块跑不起来——本次先记为未启用。")
-                vals = {"enabled": False}
+                print(f"    ⚠ {field} 为必填项，本次跳过该模块。")
+                ok = False
                 break
             if got:
-                vals[field] = got
-        if vals.get("enabled"):
-            for field, prompt, default in m.get("switches", []):
-                current_value = current[m["key"]].get(field)
-                vals[field] = _ask_yes_no(
-                    prompt,
-                    default=bool(current_value) if current_value is not None else default,
-                )
-        chosen[m["key"]] = vals
+                sec_vals[field] = got
+        if not ok:
+            continue
+        if m["key"] == "podcast":
+            sec_vals["enabled"] = True
+        for field, prompt, default in m.get("switches", []):
+            cur_val = cur.get(field)
+            sec_vals[field] = _ask_yes_no(
+                prompt,
+                default=bool(cur_val) if cur_val is not None else default,
+            )
+        updates.setdefault(m["section"], {}).update(sec_vals)
+        turned_on.append(m["name"])
 
-    # ---- 写盘 ----
     print()
     print("-" * 64)
-    turned_on = [m["name"] for m in MODULES if chosen[m["key"]].get("enabled")]
-    if not turned_on:
-        print("  没有启用任何可选模块——主线功能照常可用，这是完全正常的选择。")
-    else:
-        print("  将启用：" + " / ".join(turned_on))
-    print(f"  写入：{target}")
+    if not updates:
+        print("  未改动任何可选模块 -- 主线功能照常可用。")
+        return 0
+
+    print("  将更新：" + (" / ".join(turned_on) if turned_on else "关闭选项"))
+    print(f"  目标：{target}")
     if not _ask_yes_no("确认写入？", default=True):
         print("  已取消，未改动任何文件。")
         return 0
 
-    written = _write_profile(target, chosen)
+    written = _write_profile(target, updates)
     print()
     if written:
-        print(f"  {OK} 已写入。用 `python scripts/setup_check.py` 复查。")
+        print(f"  {OK} 已写入。运行 `python3 scripts/setup_check.py` 核验。")
     else:
-        print("  ⏸ 未写盘（缺 ruamel.yaml）。把上面的片段粘进 profile，或装好后重跑本脚本。")
-    if turned_on:
-        print("  提示：需要账号登录态的模块，首次使用会弹出浏览器让你登录一次。")
+        print("  ⏸ 未写盘（缺 ruamel.yaml）。按上面片段手动粘入即可。")
     return 0
 
 
-def _write_profile(target: Path, chosen: dict) -> bool:
-    """把选择合并进 profile 的 distribute 段；返回是否真的写了盘。
-
-    🔴 只在能保留注释时才就地改写。PyYAML 的 safe_dump 会把整个文件重排并
-    **抹掉所有注释**——profile 里的注释往往是决策记录和踩坑说明，丢了比没写入更糟。
-    所以没有 ruamel.yaml 时不写盘，改为打印片段让用户自己粘贴。
-    """
-    try:
-        from ruamel.yaml import YAML                      # noqa: PLC0415
-    except ImportError:
-        _print_snippet(target, chosen)
-        return False
-
-    yaml_rt = YAML()
-    yaml_rt.preserve_quotes = True
-    data = {}
-    if target.is_file():
-        with target.open(encoding="utf-8") as f:
-            data = yaml_rt.load(f) or {}
-
-    dist = data.setdefault("distribute", {}).setdefault("channels", {})
-    for key, vals in chosen.items():
-        ch = dist.setdefault(key, {})
-        ch.update(vals)
-
-    backup = target.with_suffix(target.suffix + ".bak")
-    if target.is_file():
-        backup.write_bytes(target.read_bytes())
-
-    import io
-    buf = io.StringIO()
-    yaml_rt.dump(data, buf)
-    # write_bytes 而非 write_text：Windows 下 write_text 会把 \n 转成 \r\n，
-    # 让本来 LF 的 profile 变成混合换行。
-    target.write_bytes(buf.getvalue().encode("utf-8"))
-    if backup.exists():
-        print(f"  （原文件已备份到 {backup.name}）")
-    return True
-
-
-def _print_snippet(target: Path, chosen: dict) -> None:
-    """没有 ruamel 时的安全出口：打印片段，由用户自己贴进 profile。"""
-    import yaml
-
-    print()
-    print("  ⚠ 没装 ruamel.yaml，自动写入会抹掉 profile 里的全部注释，因此**不写盘**。")
-    print(f"    要么 `pip install ruamel.yaml` 后重跑本脚本（会保留注释就地改），")
-    print(f"    要么把下面这段粘进 {target}：")
-    print()
-    snippet = yaml.safe_dump({"distribute": {"channels": chosen}},
-                             allow_unicode=True, sort_keys=False, width=100)
-    for line in snippet.splitlines():
-        print("      " + line)
-    print()
-
-
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

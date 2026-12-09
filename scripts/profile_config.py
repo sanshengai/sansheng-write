@@ -35,11 +35,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 try:
-    from .visual_contracts import signature_visual_profile
-except ImportError:  # pragma: no cover - direct script execution
-    from visual_contracts import signature_visual_profile
-
-try:
     import yaml
 except ImportError:  # pragma: no cover - 依赖缺失时给出可操作提示
     yaml = None
@@ -366,28 +361,36 @@ def colors() -> dict:
     return brand().get("colors", {})
 
 
-def visual_profile(name: str = "") -> dict:
-    """返回已解析的视觉配方。
+def visual_config() -> dict:
+    """视觉风格配置（v4.0：画风与出图均委派 sansheng-image，此处只读偏好声明）。"""
+    return brand().get("visual") or {}
 
-    ``warm-light-clay`` 是产品签名视觉，由本仓 ``visual_contracts.py`` 固化，
-    私有 profile 不得覆盖；否则账号主题色会静默改变黏土图的色调。其余配方仍可
-    由 profile 提供。调用方会对返回值做稳定摘要并写进 canonical prompt 与日志。
-    """
-    visual = brand().get("visual") or {}
-    selected = str(name or visual.get("default_profile") or "").strip()
-    signature = signature_visual_profile(selected)
-    if signature:
-        signature["name"] = selected
-        return signature
-    profiles = visual.get("profiles") or {}
-    raw = profiles.get(selected)
-    if not selected or not isinstance(raw, dict):
-        return {}
-    recipe = copy.deepcopy(raw)
-    if recipe.get("accent") == "brand-primary":
-        recipe["accent"] = str(colors().get("primary") or "").upper()
-    recipe["name"] = selected
-    return recipe
+
+def music_config() -> dict:
+    """主题曲与音频封面外部命令配置（可选模块，未配置时静默）。"""
+    return brand().get("music") or {}
+
+
+def podcast_config() -> dict:
+    """文章播客配置（支持顶层 podcast: 或兼容旧 distribute.channels.podcast:）。"""
+    top = brand().get("podcast")
+    if isinstance(top, dict) and top:
+        return top
+    return distribute_channel("podcast")
+
+
+def dash_style() -> str:
+    """中文破折号风格（默认 '--'）。"""
+    return str((brand().get("writing") or {}).get("dash_style") or "--")
+
+
+def voice_anchors_file() -> Path:
+    """作者原声锚点文件（精选 5-8 段亲笔范文，取代旧版污染语料与他人手册）。"""
+    rel = str((brand().get("writing") or {}).get("voice_anchors") or "voice-anchors.md").strip()
+    cand = profile_dir() / rel
+    if cand.is_file():
+        return cand
+    return EXAMPLE_PROFILE / "voice-anchors.md"
 
 
 def identity() -> dict:
@@ -400,7 +403,7 @@ def distribute_config() -> dict:
 
     渠道账号、播客 feed 主机、节目 ID 这些都是**私有但非密**的值，跟品牌 token
     同层，所以放 profile 而不是 .env；公开仓的 profile.example 只留占位。
-    未配置返回空字典 —— 由 distribute.py 解释成「所有渠道未启用」，而不是硬跑默认值。
+    未配置返回空字典 -- 由下游发布/分发层解释成「所有渠道未启用」，而不是硬跑默认值。
     """
     return brand().get("distribute") or {}
 

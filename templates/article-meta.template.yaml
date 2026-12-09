@@ -1,156 +1,24 @@
-# article-meta.yaml — 文章个性化配置模板
-# 复制到文章工作目录（如 <数据目录>/15-xxx/article-meta.yaml），按实际填写
-# format_layout.py 会自动读取此文件，CLI 参数优先于此处的值
-#
-# 用途：持久化每篇文章的个性化决策，避免中途插入时遗漏配置
+# Article Metadata (v4.0 -- lean single source of truth for one article)
+title: ""
+digest: ""
+mode: "essay"                  # essay | share | tutorial | news
+category: "OBS"                # AIT | TUT | OBS | ROB | KID | ESS
+outward_category: "insight"    # tutorial | news | picks | share | insight | essay | industry
+tags: []
 
-# 🔴 人味种子（选题/大纲阶段采集，不可跳过 — 见 outline.md 步骤 1.5）
-seed: ""                     # 作者的真实开头 / 亲历细节 / 反常识角度 / 口语原话（四选一即可）。
-                             # 原话原样存，不要加工成书面语。正文从这个种子长出来，磨稿不许把它磨成通用表达。
-                             # 留空 = 本篇先天缺人味（纯通用生成），照写但心里有数，别假装有味道。
-
-# 基础信息（大纲阶段确定）
-title: ""                    # 文章标题。🔴 `标签 | 对象 + 可得物`（A 默认；B 我做了什么 / C 选型 / D 事件）
-                             #   可得物取自正文：做法、规则、清单、方案、选型结论、具体结果；不设字数上限
-                             #   禁噪头词、悬念揭穿、翻转句、问句、只有观点、内部编号。见 references/title.md
-# 作者明确指定无分类前缀的原题时，按 references/title.md 记录 title_policy 证据。
-# 普通稿不填；该例外不替代正文审批，不自动改变 outward_category。
-style: ""                    # 主路由风格：填 profile/corpus/authors/ 里某本手册的名字（如 example-author）
-modifier_style: ""           # 叠加路由 (可选, 留空或填另一本手册名)
-                             # 跟主路由组合使用 -- 在主调性基础上叠加风格修饰 (如小说式开场 / 教程类钩子)
-                             # 适合做"局部染色"，别当整篇底色用
-opening_strategy: ""         # 开篇策略（outline 步骤 3.5 判定）：直入 / 成果前置 / 结论先行
-                             # 三档共同底线 = 核心结论落第一屏、先结论后推理，不设悬念、不埋倒钩
-logic_bone: ""               # 逻辑骨架：ASC / CSA / QSCA / SCA
-genre: ""                    # 文体：深度文 / 教程文
-
-# 作品库归档（archive 阶段写入 works.yaml）
-category: ""                 # 分类码 6 选 1：AIT(实测) / TUT(教程) / OBS(观察) / ROB(硬件) / KID(育儿) / ESS(随笔)
-                             # archive 时据此自动分配 code（如 AIT-08，分类内独立计数、发布即冻结）
-outward_category: ""         # 🆕 对外分类（读者可见）7 选 1。🔴 标题阶段（title.md 第一步）就定，
-                             #   直接作外标题的「标签 | 」前缀 + 网站/RSS；此处回填后 archive 复用、不再二次判类：
-                             #   tutorial(教程) / news(资讯) / picks(精选) / share(分享) / insight(洞察) / essay(随笔) / industry(行业)
-                             # 裁决链（自上而下首个命中即定，保唯一归类）：
-                             #   教程(面向新手的系统性教学；工具安利/成果展示不算) > 精选(≥3个横向合集/清单/榜单)
-                             #   > 分享(自创成果/亲测好物/珍藏书/站内新功能 --"我做了/我在用/我觉得好")
-                             #   > 行业(主体是地产/工程行业本身) > 资讯(刚发布/新品/大事件,无亲测背书)
-                             #   > 洞察(对 AI/行业的趋势判断·观点) > 随笔(个人成长/生活·兜底)
-                             # 漏填兜底：archive 按 category 给默认（TUT→教程 / ESS·KID→随笔 / ROB→资讯 自动；AIT/OBS 必须手填）
-tags: []                     # 多标签（兜跨界/副维度），取自 works_registry.TAG_VOCAB 受控词表
-digest: ""                   # 一句话摘要（进 作品库 / articles.md / 导读栏卡片）
-series: ""                   # 连载标记（如「小龙虾」），可空
-
-# 🕸 品牌织网决策（大纲阶段步骤 7.5 必答 — 见 outline.md；数据源 profile/brand-net.md + works.yaml 近 10 篇，均为可选）
-# 三问都允许答"不织"，但必须写决策理由；正文落笔后 link 里声明的 URL 必须真出现在定稿里。
-weave:
-  link: ""                   # ① 联动：挂哪篇已发文章的正式微信链接（标题+URL+织入位置）；不联动写"不织:理由"
-  base: ""                   # ② 阵地：推哪个自有阵地（阵地名+入口+织入位置）；不推写"不织:理由"
-  seed: ""                   # ③ 伏笔：预告什么/许了什么新愿（发布后登进 brand-net.md §四承诺台账）；不埋写"不织:理由"
-
-# 文末双模块（新文章默认沿用；排版顺序：正文 → DEEP READ → SOURCES → 推荐阅读 → 关注）
-endmatter:
-  version: 1                 # 启用机器合同；历史文章无此块时不追溯
-  deep_read: true            # 标准「继续往下读」卡：强相关旧文（有则 1 篇）+ profile 自有站点
-  sources: auto              # true=强制；false=明确无外部依据；auto=事实复核文件含 URL 时强制
-
-# 排版参数（排版阶段确定）
-# part_subtitles:            # PART 模式各章节副标题（可选）
-#   # 🔴 写法规范：每条是 H2 原标题的「核心词」或「补充点题」，≤10 汉字。
-#   # 不是复述 H2，而是对 H2 的**精简概括或视角转换**——
-#   # 太长会撑破版式，和 H2 一字不差则失去副标题的意义。
-#   # 示例 H2："为什么 PC 上的语音输入，十年都差一口气"
-#   #  ❌ 错误："为什么 PC 上的语音输入十年都差一口气"（复述原文）
-#   #  ✅ 正确："大厂都去做手机端了"（点题核心因素）
-#   #
-#   # 数量必须与 H2 个数一致（format_layout.py 会前置断言，不对齐直接退出）。
-#   #
-#   # 不填则走自动拆解：如果 H2 含「：」「——」「—」「 · 」分隔符
-#   # （例："第三条战线：把 AI 搬到你桌上"），会自动把左侧（≤10字）作副标题、
-#   # 右侧作主标题。拆不出来的 H2 会在日志里提醒补齐。
-#   - "产品逻辑"
-#   - "行业变局"
-
-# 表格列宽（列宽由大模型按内容测算的固定值提供，更协调）
-# 每个内容表一组列宽，按表在文中出现顺序对齐；数字自动归一化到和为 100。
-# 不填某表 / 组数列数对不上 → 该表静默回退脚本 sqrt 兜底（偏等宽、不够协调）。
-# 两列参考 38/62、35/65、40/60；三列参考 26/46/28（长内容列给足，短表头列别 starve）。
-# table_widths:
-#   - [38, 62]        # 第 1 个表（两列）
-#   - [26, 46, 28]    # 第 2 个表（三列）
-
-# 导读栏参数（排版阶段确定，强烈建议填写）
-# 🟢 推荐使用下面的嵌套写法。format_layout.py 也兼容扁平写法（lead_line1: "..." 等）作过渡，
-#    但新文章统一用嵌套，视觉层次清晰、IDE 折叠友好。
-# lead 同时供两处消费：① 文内导读栏组件 ② 封面 L1/L2 文案（scripts/visual_workflow.py）
-# 人物/品牌/作品为主题时填写；该词必须直写进 L1/L2，底部小标签不算。
-cover_identity: ""
-# 🔴 真实肖像满幅出血（可选）：填了 file 就自动走 portrait-bleed —— renderer 只出底板、
-#   右区留空场，真实肖像由 scripts/cover_portrait.py 确定性贴进去（禁止 AI 生成/重绘肖像）。
-#   照片顶右、顶上、顶下三边，宽度按肖像自身比例反推（免裁发顶），暖调映射 + 左缘渐隐。
-#   缺 source 或 license 直接拒绝合成。没有可用公有领域肖像、或旧式黑白遗照观感强的，
-#   留空走标志性实物路线。详见 references/cover-styles.md §已落地。
-# cover_portrait:
-#   file: "素材/portrait-src.jpg"
-#   source: "馆藏页 / 档案编号 / 页面 URL"
-#   license: "公有领域（依据）或已授权（凭据）"
-#   credit: ""                   # 需要署名时填
-#   anchor: [0.45, 0.34]         # 脸部中心占原图比例
-# 封面对字数是硬约束——L1 要占画布高 12%~14% 才能成为视觉主体，反推左区只放得下约 8 字位；
-# 超限模型只能缩字号，封面规范压不住。详见 references/title.md「封面文字包」。
+# Lead banner card (optional; empty skips banner)
 lead:
-  line1: ""                  # 标题第一行 / 封面 L1（≤8 汉字位，黑色；封面上为纯白最大字）
-  line2: ""                  # 标题第二行 / 封面 L2（≤12 汉字位；导读栏整行主题色，封面只染 accent）
-  accent: ""                 # 🔴 封面 L2 里染主题色的落点词（2~5 字，必须是 line2 的结尾子串）
-                             #    不填则由模型自挑收尾短语——能出图但落点会飘，新文章一律显式写
-  subtitle: ""               # 文章导读副标题（≤15 汉字，灰色）；只允许字符串，不进入封面
-  tag1: ""                   # 🔴 封面底栏胶囊标签1（必填，≤4 汉字位）
-  tag2: ""                   # 🔴 封面底栏胶囊标签2（必填，≤4 汉字位，且不得与 tag1 重复）
-  tag3: ""                   # 封面底栏胶囊标签3（可选，≤4 汉字位；只进封面，导读栏仍排两项）
-  ghost: ""                  # 🔴 封面标题后方的半隐英文（必填）：2~3 个全大写词组用 × 连接，
-                             #    如 "QUOTA × BURN RATE × DASHBOARD"；每组 ≤14 字符、整行 ≤32
+  line1: ""
+  line2: ""
+  subtitle: ""
+  tags: []
 
-# 维度随机化（写作阶段确定，见 writing.md）
-dimensions: []               # 本篇激活的维度组合，如 ["叙事视角: 对话体", "情感基调: 毒舌调侃", "节奏型: 快慢剧烈交替"]
-closing_type: ""             # 收尾类型 9 选 1：自然断流 / 未答之问 / 场景回扣 / 硬切 / 反结论 / 画面定格 / hook_question / self_deprecating / expectant_blessing
-                             # v5: hook_question 互动钩（"你家有这种情况吗？"，跨篇上限 1/3 篇）
-                             # v5: self_deprecating 自轻消解（"读者误我啊"，自嘲收束）
-                             # v5: expectant_blessing 期许托付（"希望今天给你一些启发"，上限 1/3 篇）
-                             # 详见 anti-ai-filter.md §1.5
+# H2 subtitles (optional; if non-empty, count must equal H2 count in 定稿.md)
+part_subtitles: []
 
-# 封面图参数（配图阶段确定）
-cover_keywords: ""           # 封面图核心视觉符号关键词
-cover_style: "montage-evidence"  # 新文章固定；历史复刻才允许显式使用旧风格。
-
-# 信息图参数（配图阶段确定）
-# infographic_mode: "generated"（默认）= 粘土信息图 ≥4 张的完整合同；
-#   "author-shots" = 截图密集的文章（教程、实录）：正文引用 ≥4 张作者供图（放 素材/作者素材/ 或 shot- 前缀）
-#   替代信息图，visual-plan.json 的 infographics 必须为空，封面与 Hero 照常生成；仍走 verify，不是 skip。
-# infographic_mode: "author-shots"
-infographic_style: "claymation"      # 固定值，全站统一粘土风。不按题材分流。
-                                     # 旧版按 infographic_subject 在 claymation / morandi-journal
-                                     # 之间路由，而校验只查两者配不配套、从不查题材判断本身对不对，
-                                     # 填错之后整条链自洽、所有闸门放行。这条路由已整体砍掉。
-                                     # morandi-journal 配方仍封存在 profile 的 visual.profiles 里。
-visual_profile: "warm-light-clay"    # 固定值，与 claymation 绑定。
-                                     # 配方会把暖米黄背景、当前主题主色、浅色阈值同时绑定到信息图与 Hero。
-
-# 音乐配置（默认 MiniMax 网页手动生成；先交付生成单，Lyria 自动通道暂停）
-music:
-  # 风格 5 选 1（必须跟 generate_article_bgm.py 的 STYLE_POOL 同步）：
-  #   ethereal_folk      空灵民谣     — 深度思考/观点输出/人物说理（60 BPM）
-  #   ambient_vocal      环境浮声     — 科技探索/未来想象/AI工具对比/前沿趋势（55 BPM）
-  #   ambient_piano      氛围钢琴     — 哲思文章/行业反思/年度盘点/收尾感悟（58 BPM）
-  #   cinematic_vocal    影视人声     — 长文特稿/行业深度分析/重磅专题/年终总结（64 BPM）
-  #   shanghai_jazz_soul 海派爵士灵魂 — 人物往事/城市记忆/怀旧叙事/温柔纪实（68 BPM，默认女声）
-  # 留空 = 由当前执行模型根据文章内容从 5 种舒缓风格池里选（并回避最近几篇用过的）
-  style: ""
-  gender: ""                 # 留空=奇数女/偶数男；shanghai_jazz_soul 例外默认女声；可手动 female / male
-  song_name: ""              # 歌曲名（AI 起名或自定义）
-  model: ""                    # 实际模型以网页成品回执为准；未生成不预填，来源真源为 _music-manifest.json
-
-# 阶段完成记录（各阶段完成后勾选）
-# - outline
-# - writing
-# - title
-# - layout
-# - publish
+# Optional media / publishing overrides
+cover: "素材/cover.png"
+source_url: ""                 # default uses brand.yaml publish.source_url_default
+music_enabled: false           # true by default for essay mode
+podcast_enabled: false
+podcast_cdn_url: ""

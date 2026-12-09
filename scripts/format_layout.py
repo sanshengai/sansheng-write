@@ -247,13 +247,16 @@ def apply_meta_to_args(args, meta):
       - 扁平：  lead_line1: ...\\n  lead_line2: ...
     """
     lead_nested = meta.get("lead") or {}
+    lead_tags = lead_nested.get("tags") or meta.get("tags") or []
+    t1 = lead_nested.get("tag1") or meta.get("lead_tag1") or (lead_tags[0] if len(lead_tags) >= 1 else None)
+    t2 = lead_nested.get("tag2") or meta.get("lead_tag2") or (lead_tags[1] if len(lead_tags) >= 2 else None)
     # 嵌套优先取，扁平作为回退，CLI 显式值最高优先级
     mapping = {
         "lead_line1":    lead_nested.get("line1")    or meta.get("lead_line1"),
         "lead_line2":    lead_nested.get("line2")    or meta.get("lead_line2"),
         "lead_subtitle": lead_nested.get("subtitle") or meta.get("lead_subtitle"),
-        "lead_tag1":     lead_nested.get("tag1")     or meta.get("lead_tag1"),
-        "lead_tag2":     lead_nested.get("tag2")     or meta.get("lead_tag2"),
+        "lead_tag1":     t1,
+        "lead_tag2":     t2,
     }
     for attr, val in mapping.items():
         if val and not getattr(args, attr, None):
@@ -408,21 +411,28 @@ def check_all(html, cwd, meta=None):
         errors.append(f"{bad_reds} 处红色 #d14 残留")
     if bad_grays:
         warnings.append(f"{bad_grays} 处灰色 blockquote 背景未替换")
+    if "linear-gradient(" in html.lower():
+        warnings.append("HTML 含 linear-gradient 渐变背景，微信深色模式可能触发兼容提示或发脏")
 
     # 3. 组件完整性
     components = {
-        "导读栏": "display: table-cell; width: 64%",
+        "导读栏": "LEAD-SECTION-START",
         "H2 格式": None,  # 特殊处理
         "推荐阅读": "推荐阅读",
         "关注卡片": "mp-common-profile",
     }
+    import profile_config as _pc_chk
+    has_works = _pc_chk.works_file().is_file() and not _pc_chk.using_example_profile()
     for name, marker in components.items():
         if name == "H2 格式":
             ok = "PART_H2_STYLE" in html
         else:
             ok = marker in html
         if not ok:
-            errors.append(f"缺少{name}组件")
+            if name in ("推荐阅读", "关注卡片") and not has_works:
+                warnings.append(f"缺少{name}组件（示例 profile 或尚未建立作品库，正式发布前请配置）")
+            else:
+                errors.append(f"缺少{name}组件")
 
     # 4. 关注卡片 data-id 存在性（biz 来自 profile.identity.biz_id）
     if "mp-common-profile" in html:
@@ -1286,6 +1296,7 @@ def process_lead(html, cwd, args):
             log(f"⚠️ 自动补齐 logo-white.png 失败：{e}")
 
     lead = tmpl_path.read_text(encoding="utf-8")
+    lead = re.sub(r"^\s*<!--[\s\S]*?-->\s*", "", lead, count=1)
 
     # 从命令行参数或默认值填充变量
     line1 = getattr(args, "lead_line1", None) or "深度拆解"
@@ -1305,26 +1316,24 @@ def process_lead(html, cwd, args):
     lead = lead.replace("{{TAG_1}}", tag1)
     lead = lead.replace("{{TAG_2}}", tag2)
 
-    # Hero 图片：使用素材目录下的 hero 图
-    hero_files = list(Path(cwd).glob("素材/hero*.png"))
+    # Hero 图片（v4.0 可选）：仅当素材目录存在 hero*.png 时渲染右侧小图；
+    # 缺省不再伪造不存在的 素材/hero.png 引用，改为全宽文字导读卡。
+    hero_files = list(Path(cwd).glob("素材/hero*.png")) + list(Path(cwd).glob("素材/hero*.jpg"))
     if hero_files:
         hero_rel = f"素材/{hero_files[0].name}"
-        hero_abs = str(hero_files[0])
+        hero_abs = str(hero_files[0]).replace("\\", "/")
+        lead = lead.replace(
+            '<img src="{{HERO_IMAGE_URL}}"',
+            f'<img src="{hero_rel}" data-local-path="{hero_abs}"',
+        )
     else:
-        hero_rel = "素材/hero.png"
-        hero_abs = os.path.join(cwd, "素材", "hero.png")
-
-    # 🔴 Hero 是本函数直接注入的，而 normalize_img_local_paths() 在主流程里跑在
-    # process_lead_quote() **之前** —— 它归一不到这里写下的路径。Windows 反斜杠
-    # 绝对路径里的 \n \t \r \b 会被后续处理误解析成控制字符，data-local-path 被截断，
-    # 上传器报 Image not found 却**照常返回成功**，草稿里悄悄少一张 Hero。
-    # 与 normalize_img_local_paths 同口径：一律用正斜杠（Windows 与 wechat-api 都接受）。
-    hero_abs = hero_abs.replace("\\", "/")
-
-    lead = lead.replace(
-        '<img src="{{HERO_IMAGE_URL}}"',
-        f'<img src="{hero_rel}" data-local-path="{hero_abs}"',
-    )
+        lead = re.sub(
+            r'\s*<section[^>]*width:\s*32%[^>]*>[\s\S]*?\{\{HERO_IMAGE_URL\}\}[\s\S]*?</section>',
+            '',
+            lead,
+            count=1,
+        )
+        lead = lead.replace("width: 64%", "width: 100%", 1)
 
     # 用 LEAD-SECTION-START/END 注释锚点包裹，方便下次 purge
     wrapped_lead = f"{LEAD_START_MARKER}\n{lead}\n{LEAD_END_MARKER}"
@@ -1363,7 +1372,7 @@ def process_lead(html, cwd, args):
 # ===== 【第 8 节】模块4 底部推荐+名片 =====
 #  模块 4: 底部推荐阅读 + 关注名片
 # ========================================
-def process_footer(html):
+def process_footer(html, cwd=None):
     """注入推荐阅读 + 关注卡片到 </div></body> 之前。
     注意：generate_recommend_html.py 的输出已经包含关注卡片，
     所以此处不再重复注入。
@@ -1387,7 +1396,7 @@ def process_footer(html):
             # 🔴 必须把文章目录传给子进程：它默认按自己的 cwd（SCRIPT_DIR）绑定
             # workspace，在子 worktree 里会绑到 skill 自身目录 → 作品库找不到 →
             # 「未找到任何文章」→ 推荐卡与关注卡整段跳过（2026-09-14 实证）。
-            [sys.executable, str(gen_script), "html", "--dir", os.getcwd()],
+            [sys.executable, str(gen_script), "html", "--dir", str(cwd or os.getcwd())],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -2110,69 +2119,23 @@ def process_wechat_compat(html):
 #  主流程
 # ========================================
 def preflight_markdown(cwd: str):
-    """排版前扫描 定稿.md，捕获会导致排版崩坏的 markdown 异常。
-    返回 (errors, warnings)：errors 非空 → 硬阻断排版（真的会崩，如 H3 未闭合 **）；
-    warnings 只提示不阻断（如钩子区缺加粗 —— 2026-06-07 起降级，见下）。
-    """
-    errors = []
-    warnings = []
+    """v4.0 确定性排版前扫描：只拦截真事故（占位符 / AI 残留 / 缺失或非法格式图片 / 全角破折号 / H3 未闭合），
+    零文风干预（不再运行旧版加粗密度 / 词汇池 / 词性比例 / 黑名单 / Jev 门禁）。"""
+    sys.path.insert(0, str(SCRIPT_DIR))
+    import checks
+    import profile_config as _pc
+
     md_path = Path(cwd) / "定稿.md"
     if not md_path.exists():
-        return errors, warnings  # 没有 md 不检查（纯 html 场景）
-
-    text = md_path.read_text(encoding="utf-8")
-    lines = text.splitlines()
-    for i, line in enumerate(lines, 1):
-        # 1) H3 行内 `**` 未配对 → 会让 baoyu-markdown-to-html 吞掉整段，
-        #    后续虚线绘制跳过（复盘问题 #4）
-        if line.startswith("### ") and line.count("**") % 2 != 0:
-            errors.append(f"定稿.md L{i}: H3 标题存在未闭合 **: {line[:60]}")
-
-        # 2) 数字有序列表 "1. " 在 H3 / H2 之间出现——应写成 ### 1. 形式（时间线要求）
-        #    暂不强制，只作信息提示（有些场景不适合改 H3）
-
-    body = re.sub(r'^---.*?---', '', text, count=1, flags=re.DOTALL)
-
-    # 🔴 开篇重点标识：存在性下限 + 比例密度下限，均为硬门（只设下限不设上限）。
-    #    判据唯一实现在 contracts.audit_opening_anchors，pipeline.py preflight 调同一份
-    #    （2026-09-23 审计 G2：两处各写一份、口径不一，预检过而排版拦）。
-    from contracts import audit_opening_anchors
-    errors.extend(audit_opening_anchors(text)["errors"])
-
-    # 🔴 文字墙警告（实证：~1500 字 0 个 H3 纯段落连排会劝退读者）：
-    # H2 区块 ≥800 字且无 H3/图/列表/引用块 → 提示拆 H3（排版才有时间线格式可用）。
-    # warning 不阻断——短块/抒情收尾不硬拆（writing.md §H3 子标题与防文字墙）。
-    # 颗粒度 = 连续无切分的「run」：块内被 H3/图/列表/引用切开后，任一段连排 ≥800 字
-    # 仍算字墙（块里有图，但图与图之间 ~1000 字纯段落连排——整块豁免逮不到）。
-    h2_blocks = re.split(r'^(## .+)$', body, flags=re.MULTILINE)
-    for bi in range(1, len(h2_blocks) - 1, 2):
-        h2_title = h2_blocks[bi][3:].strip()
-        block = h2_blocks[bi + 1]
-        run_chars, max_run, runs_over = 0, 0, 0
-        for ln in block.split('\n'):
-            s = ln.strip()
-            is_break = bool(
-                s.startswith('### ') or s.startswith('![') or s.startswith('> ') or
-                re.match(r'^[-*] |^\d+\. ', s))
-            if is_break:
-                if run_chars >= 800:
-                    runs_over += 1
-                max_run = max(max_run, run_chars)
-                run_chars = 0
-            else:
-                run_chars += len(re.sub(r'\s', '', s))
-        if run_chars >= 800:
-            runs_over += 1
-        max_run = max(max_run, run_chars)
-        if runs_over:
-            warnings.append(
-                f"H2「{h2_title}」内有 {runs_over} 段 ≥800 字的纯文字连排"
-                f"（最长 {max_run} 字，中途无 H3/图/列表/引用）——读者面对字墙。"
-                f"找 2-4 个天然推进点（时间推进/环节/要点切换）拆 ### H3，"
-                f"排版自动转时间线格式（绿圆角方块+竖线；writing.md §H3 子标题与防文字墙）"
-            )
-
-    return errors, warnings
+        return [], []
+    meta = load_article_meta(cwd) or {}
+    res = checks.check_markdown(
+        md_path.read_text(encoding="utf-8"),
+        article_dir=Path(cwd),
+        meta=meta,
+        dash_style=_pc.dash_style(),
+    )
+    return res["errors"], res["warnings"]
 
 
 def normalize_img_local_paths(html, base_dir):
@@ -2204,107 +2167,7 @@ def normalize_img_local_paths(html, base_dir):
     return re.sub(r'<img\b[^>]*?>', fix, html, flags=re.S)
 
 
-# ========================================
-# ===== 【第 18 节】模块8.6 交付附件 _layout-decision =====
-#  模块 8.6: 交付附件 _layout-decision.md（2026-07-07 P1-5）
-#  给交付一个「确定性排版决策骨架」：扫 定稿.md 的结构信号自动填「机械事实」段；
-#  「语义决策」段（文体判定/自拟标题/配图通道仲裁/要点卡落位理由）留 TODO 由编排器/LLM 补。
-#  用 AUTO-FACTS 标记包住自动段：文件已存在时只刷新该段、保留 LLM 已填的语义段（--all 多次跑不丢）。
-# ========================================
-_LD_AUTO_START = "<!-- AUTO-FACTS-START -->"
-_LD_AUTO_END = "<!-- AUTO-FACTS-END -->"
-
-
-def _scan_md_structure(md: str) -> dict:
-    """从 定稿.md 源码扫结构信号（markdown 干净、比扫 html 稳）。"""
-    f = {}
-    f["h2"] = len(re.findall(r"^##\s+\S", md, re.M))
-    f["h3"] = len(re.findall(r"^###\s+\S", md, re.M))
-    f["stat"] = len(re.findall(r"<!--\s*stat:", md))
-    f["steps"] = len(re.findall(r"<!--\s*steps:", md))
-    f["compare"] = len(re.findall(r"<!--\s*compare:", md))
-    f["chart"] = len(re.findall(r"<!--\s*chart:", md))
-    f["takeaway"] = len(re.findall(r">\s*\*\*\s*(?:划重点|核心结论|核心要点|Key Takeaway)", md))
-    f["table"] = len(re.findall(r"^\s*\|[\s:\-|]+\|\s*$", md, re.M))  # 表头分隔行 = 表格数
-    f["img"] = len(re.findall(r"!\[", md))
-    return f
-
-
-def _render_layout_facts(cwd: str, meta: dict) -> str:
-    """渲染 AUTO-FACTS 段正文（不含标记）。"""
-    md_path = os.path.join(cwd, "定稿.md")
-    md = Path(md_path).read_text(encoding="utf-8") if os.path.exists(md_path) else ""
-    s = _scan_md_structure(md)
-    meta = meta or {}
-    genre = meta.get("genre") or meta.get("文体") or "（未标注 → 见 outline.md 步骤3 文体识别）"
-    title = meta.get("title_final") or meta.get("title") or "（见 title.md 锻造结果）"
-    rows = [
-        f"- **文体**：{genre}",
-        f"- **标题**：{title}",
-        f"- **结构**：H2 大编号 ×{s['h2']} / H3 子标题 ×{s['h3']}",
-        f"- **要点卡（划重点）**：×{s['takeaway']}",
-        f"- **结构组件**：数字卡 ×{s['stat']} / 步骤条 ×{s['steps']} / 对比块 ×{s['compare']}",
-        f"- **表格**：×{s['table']}（≥3 列自动 11px 横滑；2 列术语｜释义自动转术语卡）",
-        f"- **配图**：正文图 ×{s['img']} / 数据图表标记 ×{s['chart']}",
-    ]
-    return "> 本段由 `format_layout.py --all` 自动扫 `定稿.md` 生成，勿手改（下次 --all 会覆盖本段）。\n\n" + "\n".join(rows)
-
-
-def write_layout_decision(cwd: str, meta: dict = None) -> None:
-    """写/更新 交付附件 _layout-decision.md。已存在则只刷新 AUTO-FACTS 段、保留语义段。
-    任何异常静默跳过（交付附件非关键路径，绝不阻断排版主流程）。"""
-    try:
-        sys.path.insert(0, str(SCRIPT_DIR))
-        from article_paths import process_file
-        out_path = str(process_file(Path(cwd), "_layout-decision.md", for_write=True))
-        facts = _render_layout_facts(cwd, meta)
-        auto_block = f"{_LD_AUTO_START}\n{facts}\n{_LD_AUTO_END}"
-        if os.path.exists(out_path):
-            old = Path(out_path).read_text(encoding="utf-8")
-            if _LD_AUTO_START in old and _LD_AUTO_END in old:
-                new = re.sub(
-                    re.escape(_LD_AUTO_START) + r"[\s\S]*?" + re.escape(_LD_AUTO_END),
-                    lambda _m: auto_block, old, count=1)
-            else:
-                new = old.rstrip() + "\n\n" + auto_block + "\n"
-            Path(out_path).write_text(new, encoding="utf-8")
-            log("🧾 已刷新 _layout-decision.md 机械事实段（语义段保留）")
-            return
-        # 首次：写完整骨架（机械事实 + 语义决策 TODO）
-        scaffold = (
-            "# 排版决策说明（交付附件）\n\n"
-            "记录本篇的排版语义决策，随稿交付、便于复盘与学习。\n\n"
-            "## 一、机械事实（自动）\n\n"
-            f"{auto_block}\n\n"
-            "## 二、语义决策（编排器/LLM 填）\n\n"
-            "- **文体判定理由**：为什么判为该文体？（题材/信息结构/读者预期，见 outline.md 步骤3）_TODO_\n"
-            "- **自拟标题理由**：标题走了哪一招（直球关键词前置/数字反差/…），为何弃其他候选？（见 title.md）_TODO_\n"
-            "- **配图通道仲裁**：封面/概念图/数据图各走了哪条通道，为何？（见 image-routing.md）_TODO_\n"
-            "- **要点卡落位**：每 800-1200 字一个要点卡，收束了哪些观点？_TODO_\n"
-            "- **组件选用**：为何用（或不用）对比块/步骤条/数字卡？（见 layout.md 步骤2.5 配方表）_TODO_\n"
-        )
-        Path(out_path).write_text(scaffold, encoding="utf-8")
-        log("🧾 已生成 _layout-decision.md 交付附件（机械事实已填，语义段待编排器补）")
-    except Exception as e:
-        log(f"⚠️ _layout-decision.md 生成跳过（不阻断）：{e}")
-
-
-def jev_shadow_lines(jev_summary) -> list:
-    """B-主门 Jev 第二意见的 shadow 可见行（2026-09-22 A4）。
-    只在 mode=shadow 且有打分时给：1 行汇总 + 最多 3 条「正则放行、Jev 命中」的分歧样本。
-    enforce 走 contracts 的 warnings 路径；off / error / 没打分 → 空列表。纯函数，不改任何门的结论。"""
-    if not isinstance(jev_summary, dict) or jev_summary.get('mode') != 'shadow' or not jev_summary.get('scored'):
-        return []
-    new_hits = jev_summary.get('new_hits') or []
-    lines = [f"ℹ️ B-主门影子：Jev 第二意见 {len(new_hits)} 段（只报）"
-             f" · 正则 {jev_summary.get('baseline_hits', 0)} vs Jev {jev_summary.get('jev_hits', 0)}"
-             f" · {jev_summary.get('scored')} 段一致 {jev_summary.get('agree', 0)}"]
-    for h in new_hits[:3]:
-        lines.append(f"   ℹ️ Jev 影子：clean vs hit p={h.get('noul', 0):.2f} [L~{h.get('line')}]「{h.get('excerpt', '')}…」")
-    return lines
-
-
-# ===== 【第 19 节】run() 主编排 · 契约门链 =====
+# ===== 【第 19 节】run() 主编排 =====
 def run(args):
     target = args.file
     if not os.path.exists(target):
@@ -2313,224 +2176,18 @@ def run(args):
 
     _bind_layout_workspace(target)
 
-    cwd = os.getcwd()
+    cwd = str(Path(target).resolve().parent)
 
-    # 🔴 2026-04 新增：排版前扫描 定稿.md 的致命 markdown 缺陷
-    #    触发时机：--all 或 --h2（涉及标题转换时才扫）
-    if args.all or getattr(args, "h2", False):
+    # 排版前确定性防泄底扫描（零文风干预）
+    if (args.all or getattr(args, "h2", False)) and not getattr(args, "skip_preflight", False):
         md_errors, md_warnings = preflight_markdown(cwd)
         for w in md_warnings:
             log(f"⚠️ 排版前提示（不阻断）：{w}")
         if md_errors:
-            log("❌ 排版前检查失败，请先修复 定稿.md：")
+            log("❌ 排版前防泄底检查未通过，请先修复 定稿.md：")
             for e in md_errors:
                 log(f"   • {e}")
             sys.exit(2)
-
-        # 🔴 2026-05-21 新增：发布前素材门 + lead 块校验
-        #    通过 contracts.verify_publish_assets / verify_article_meta_lead 强制
-        try:
-            from contracts import verify_publish_assets, verify_article_meta_lead
-        except Exception:
-            try:
-                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-                from contracts import verify_publish_assets, verify_article_meta_lead
-            except Exception as e:
-                log(f"❌ 无法 import contracts.verify_publish_assets/verify_article_meta_lead：{e}")
-                sys.exit(2)
-
-        if verify_publish_assets:
-            assets_result = verify_publish_assets(cwd)
-            if assets_result['errors']:
-                log(f"❌ 发布前素材门未通过（{assets_result['checks_passed']}/{assets_result['checks_total']}）：")
-                for e in assets_result['errors']:
-                    log(f"   • {e}")
-                sys.exit(2)
-            for w in assets_result.get('warnings', []):
-                log(f"⚠️ 素材门提示：{w}")
-
-        if verify_article_meta_lead:
-            lead_result = verify_article_meta_lead(cwd)
-            if lead_result['verdict'] == 'warning' and lead_result['missing']:
-                log(
-                    f"⚠️ article-meta.yaml lead 块缺：{lead_result['missing']}。"
-                    f"建议补全后再排版，否则导读栏走默认占位文案"
-                )
-
-        # 🔴 2026-05-22 Team refs-activation 落地：A 层前置断言 + B-主门 + B-软门
-        try:
-            from contracts import (verify_anti_ai_blacklist, audit_style_signals,
-                                    verify_cjk_punctuation)
-        except Exception:
-            try:
-                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-                from contracts import (verify_anti_ai_blacklist, audit_style_signals,
-                                        verify_cjk_punctuation)
-            except Exception as e:
-                log(f"❌ 无法 import contracts 验证函数：{e}")
-                sys.exit(2)
-
-        md_path = os.path.join(cwd, "定稿.md")
-
-        # A 层：写作前参考汇总 _prep-context.md。2026-09-23 审计 G3 起只提示不拦：
-        # 这道门只能验「文件在」，写完再补跑也放行，证明不了写作前用过；曾有一篇就是
-        # 排版时被拦、补跑后放行。现在由 adopt-final 自动补跑，这里只提醒。
-        if os.path.exists(md_path):
-            sys.path.insert(0, str(SCRIPT_DIR))
-            from article_paths import process_file
-            prep_path = str(process_file(Path(cwd), "_prep-context.md"))
-            if not os.path.exists(prep_path) or os.path.getsize(prep_path) == 0:
-                log("⚠️ 未见 _prep-context.md：写作前应先跑 prep_writing.py（adopt-final 会自动补跑）")
-
-        # 冷读外审门（🔴 2026-06-10 P1-7）：断言 _stutter-list.md 存在且非空。
-        # 该文件由一个不带写作上下文（无大纲/种子/会话历史）的全新 subagent
-        # 以首读读者身份冷读 定稿.md 产出（见 writing.md §磨 第 6 步）。
-        # 写作 agent 自审带全上下文会盲目自信（49 号 6 处语法硬伤穿过自审实证），
-        # 故收硬门：允许「全文无卡顿」的空结论，但文件必须存在。
-        if os.path.exists(md_path):
-            stutter_path = os.path.join(cwd, "_stutter-list.md")
-            if not os.path.exists(stutter_path) or os.path.getsize(stutter_path) == 0:
-                log("❌ 冷读外审门：_stutter-list.md 不存在或为空")
-                log("   排版前必须先派冷读 subagent 外审定稿（writing.md §磨·冷读外审）")
-                sys.exit(2)
-            else:
-                if os.path.getmtime(stutter_path) < os.path.getmtime(md_path):
-                    log("⚠️ _stutter-list.md 早于 定稿.md —— 冷读可能基于旧稿，"
-                        "改稿幅度大时建议重派冷读一轮")
-                # 诚实边界：本门只验文件存在 + 签名字段在，不验内容质量、不保证真换了模型。
-                # 语义层换不换模型靠 agent 自觉（契约见 references/semantic-review.md），过门 ≠ 冷读已把关。
-                # 非阻断 WARNING，绝不 exit2（历史 _stutter-list.md 无签名）。
-                try:
-                    _stutter_txt = Path(stutter_path).read_text(encoding="utf-8")
-                except Exception:
-                    _stutter_txt = ""
-                # 优先认 semantic-review.md 的正式签名块（评审模型/写作模型/段数），兼容旧式自由签名
-                _m_review = re.search(r"评审模型[:：]\s*([^\n]+)", _stutter_txt)
-                _m_writer = re.search(r"写作模型[:：]\s*([^\n]+)", _stutter_txt)
-                _has_model = bool(_m_review) or bool(re.search(
-                    r"模型|model|Sonnet|Opus|Haiku|Gemini|GPT", _stutter_txt, re.IGNORECASE))
-                _has_segs = bool(re.search(r"段数[:：]\s*\d+|逐段读完|读完.*段|共.*段|\d+\s*段", _stutter_txt))
-                if not (_has_model and _has_segs):
-                    log("⚠️ 冷读外审建议带结构化签名（见 references/semantic-review.md 的 "
-                        "semantic-review-signature 块：评审模型 + 段数）——"
-                        "同模型自审照不出语义 AI 味，签名能把『真跑过 / 真换模型』的代理信号抬高一档")
-                elif (_m_review and _m_writer
-                      and _m_review.group(1).strip().lower() == _m_writer.group(1).strip().lower()):
-                    log("⚠️ 冷读签名显示 评审模型 == 写作模型 —— 同模型自审，语义差分信号弱；"
-                        "高价值篇建议按 semantic-review.md 换不同模型族（如 Sonnet）重派一轮")
-                else:
-                    log("ℹ️ 冷读外审签名完整（评审模型 + 段数）；语义内容质量仍靠异模型视野、非脚本可验")
-
-        # 事实复核门（🔴 2026-07-02 C13）：断言 _fact-check.md 存在且非空。
-        # 由不带写作上下文的全新 subagent 从定稿提取可核事实（数字/日期/价格/版本号/专名/引语）
-        # 逐条对信源或现场搜索核实后产出（见 references/fact-check.md）。与冷读外审门同构：
-        # 抓外部真伪，冷读抓内部一致性，两者划界。
-        if os.path.exists(md_path):
-            factcheck_path = os.path.join(cwd, "_fact-check.md")
-            if not os.path.exists(factcheck_path) or os.path.getsize(factcheck_path) == 0:
-                log("❌ 事实复核门：_fact-check.md 不存在或为空")
-                log("   排版前先派事实复核 subagent 核对定稿的数字/日期/价格/版本号/专名（references/fact-check.md）")
-                sys.exit(2)
-            else:
-                if os.path.getmtime(factcheck_path) < os.path.getmtime(md_path):
-                    log("⚠️ _fact-check.md 早于 定稿.md —— 事实复核可能基于旧稿，改稿后建议重核一轮")
-                try:
-                    _fc_txt = Path(factcheck_path).read_text(encoding="utf-8")
-                except Exception:
-                    _fc_txt = ""
-                _fc_has_model = bool(re.search(
-                    r"复核模型[:：]|模型|model|Sonnet|Opus|Haiku|Gemini|GPT", _fc_txt, re.IGNORECASE))
-                _fc_has_verdict = bool(re.search(r"PASS|通过|待核实|need_verify|条目数", _fc_txt, re.IGNORECASE))
-                if not (_fc_has_model and _fc_has_verdict):
-                    log("⚠️ 事实复核建议带签名（复核模型 + 条目数 + 结论 PASS/n条待改，见 references/fact-check.md）")
-                elif re.search(r"待核实|need_verify", _fc_txt):
-                    log("ℹ️ 事实复核含待核实项 —— 发布前确认这些 claim 已改模糊表述或删除")
-                else:
-                    log("ℹ️ 事实复核签名完整（复核模型 + 条目）；外部真伪核验靠异视野、非脚本可验")
-                # 条目格式（2026-09-22 B4）：`- [✓/△/✗/⚠️ 待核实] <claim> -- <证据>`，不合格只 WARNING 不阻断
-                try:
-                    from evidence import fact_check_format_warnings as _fc_fmt
-                    _fc_bad = _fc_fmt(_fc_txt)
-                except Exception:
-                    _fc_bad = []
-                if _fc_bad:
-                    log(f"⚠️ 事实复核条目格式不合格 {len(_fc_bad)} 条（不阻断；格式见 references/fact-check.md「条目格式」）")
-                    for _w in _fc_bad[:3]:
-                        log(f"   • {_w}")
-
-        # B-主门：AI 腔黑名单硬验证（A 档命中即 exit 2）
-        if verify_anti_ai_blacklist and os.path.exists(md_path):
-            bl = verify_anti_ai_blacklist(md_path)
-            if bl['errors']:
-                log(f"❌ B-主门 AI 腔黑名单未通过（A 档硬命中 {bl['hard_hits']} 处）：")
-                for e in bl['errors']:
-                    log(f"   • {e}")
-                sys.exit(2)
-            for w in bl.get('warnings', []):
-                log(f"⚠️ B-主门软提示：{w}")
-            # Jev 影子可见（2026-09-22 A4）：shadow 下把第二意见打成软提示行，只报不拦、退出码不变
-            for _ln in jev_shadow_lines(bl.get('jev')):
-                log(_ln)
-            # 诚实边界提示：B-主门只覆盖反例库约 60% 的显性套话
-            log("ℹ️ B-主门只查显性 AI 套话，verdict=ok ≠ AI 味已清；语义类靠磨稿自查")
-
-        # 半角标点硬门：中文间误用半角逗号/冒号（确定性，命中即 exit 2）
-        if verify_cjk_punctuation and os.path.exists(md_path):
-            cjk = verify_cjk_punctuation(md_path)
-            if cjk['errors']:
-                log(f"❌ 半角标点门未通过（中文间半角标点 {cjk['hits']} 处）：")
-                for e in cjk['errors'][:12]:
-                    log(f"   • {e}")
-                log('   （一键自动修：python "$SKILL/scripts/normalize_cjk_punctuation.py" 定稿.md')
-                log("     —— 确定性把中文紧邻的半角 ,;:!? 转全角，零误伤代码/URL/时间/.mp4，修完重排）")
-                sys.exit(2)
-
-        # B-软门：风格信号软审计
-        # 命中 ≥1 → verdict=info 只诊断；命中 0 → verdict=blocked 软阻塞 exit 1
-        if audit_style_signals and os.path.exists(md_path):
-            sig = audit_style_signals(md_path)
-            log(f"📊 B-软门：{sig.get('notes', '')}")
-            for w in sig.get('warnings', []):
-                log(f"⚠️ B-软门提示：{w}")
-            if sig.get('verdict') == 'blocked':
-                log("❌ B-软门软阻塞：vocab 0 命中 = 写作没用 prep")
-                log("   （回去内化 _prep-context.md 重写后再排版）")
-                sys.exit(1)
-
-        # 量化体检报告（🔴 2026-06-20 P2）：排版时自动打印 audit_quant_signals
-        # 的句长方差 / 副词密度 / 段落节奏等数值报告，从「靠人记得敲命令」改成
-        # 「排版自动出报告」。永不阻塞 —— 数值是诊断不是目标（避免 Goodhart），
-        # 改不改稿靠 agent 判断；门只负责把体检单端上来。
-        if os.path.exists(md_path):
-            try:
-                from contracts import audit_quant_signals as _quant
-            except Exception:
-                _quant = None
-            if _quant:
-                try:
-                    qs = _quant(md_path)
-                    for _n in qs.get('notes', []):
-                        log(f"📐 量化体检（仅报告·永不阻塞）：{_n}")
-                except Exception as _qe:
-                    log(f"⚠️ 量化体检报告生成失败（不阻断）：{_qe}")
-
-        # skill 自省（2026-05-22）：本次 preflight 各门结果追加到 _skill-observations.jsonl
-        # locals() 安全取值 —— 某门没跑（import 失败）则变量不存在，跳过
-        try:
-            from contracts import log_observation as _logobs
-            _lv = locals()
-            _art = os.path.basename(os.path.normpath(cwd))
-            for _var, _ev in [('assets_result', 'verify_publish_assets'),
-                              ('lead_result', 'verify_article_meta_lead'),
-                              ('bl', 'verify_anti_ai_blacklist'),
-                              ('cjk', 'verify_cjk_punctuation'),
-                              ('sig', 'audit_style_signals')]:
-                _r = _lv.get(_var)
-                if isinstance(_r, dict):
-                    _d = '; '.join((_r.get('errors') or _r.get('warnings') or [])[:3])
-                    _logobs('format_layout', _ev, str(_r.get('verdict', '')), _d, _art)
-        except Exception:
-            pass
 
     # 读取 article-meta.yaml（CLI 参数优先于 yaml 值）
     meta = load_article_meta(cwd)
@@ -2609,7 +2266,7 @@ def run(args):
         if args.all or args.lead:
             html = process_lead(html, cwd, args)
         if args.all or args.footer:
-            html = process_footer(html)
+            html = process_footer(html, cwd=cwd)
         if args.all or getattr(args, 'wechat_compat', False):
             html = process_wechat_compat(html)
 
@@ -2630,9 +2287,11 @@ def run(args):
         except Exception:
             pass
 
-        # 交付附件：排版决策说明（P1-5，仅 --all 时；非关键路径，异常不阻断）
-        if args.all:
-            write_layout_decision(cwd, meta)
+        if getattr(args, "preview", False):
+            sys.path.insert(0, str(SCRIPT_DIR))
+            from preview_wrap import build_preview_html
+            prev = build_preview_html(Path(target), title=(meta or {}).get("title", ""))
+            log(f"🌐 已生成一键复制预览页：{prev}")
 
     # --check 自检（处理后或单独运行）
     if getattr(args, 'check', False):
@@ -2690,6 +2349,8 @@ def main():
     parser.add_argument("--lead-subtitle", help="导读栏副标题", default=None)
     parser.add_argument("--lead-tag1", help="导读栏胶囊标签1", default=None)
     parser.add_argument("--lead-tag2", help="导读栏胶囊标签2", default=None)
+    parser.add_argument("--preview", action="store_true", help="同时生成带「复制到公众号」按钮的 preview.html")
+    parser.add_argument("--skip-preflight", action="store_true", help="跳过排版前 定稿.md 扫描")
 
     args = parser.parse_args()
 
@@ -2707,5 +2368,4 @@ def main():
 
 
 if __name__ == "__main__":
-    from command_telemetry import run_observed
-    run_observed("format_layout", main)
+    main()

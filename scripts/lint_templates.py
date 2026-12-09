@@ -45,7 +45,7 @@ TOKEN_COLORS = ({_norm(str(v)) for v in _CANON.values()}
 NEUTRAL_COLORS = {_norm(c) for c in ["#ffffff", "#fefefe", "#fff", "#000000", "#000"]}
 # 既有的、经确认的令牌外用色（新增令牌外色值前必须先在此登记并注明用途，否则 lint WARN）
 DOCUMENTED_EXTRAS = {
-    "#f0652f": "generate_article_bgm.py 音频卡橙色 accent",
+    "#f0652f": "音频卡橙色 accent",
 }
 ALLOWED_EXACT = TOKEN_COLORS | NEUTRAL_COLORS | {_norm(c) for c in DOCUMENTED_EXTRAS}
 
@@ -133,17 +133,19 @@ def lint_text(name, text, css_checks=True):
 
 
 def lint_all(root):
-    """扫 templates/*.html（全检查）+ generate_article_bgm.py（仅色值/圆角）。返回 (errors, warns)。"""
+    """扫 templates/*.html（全检查）+ audio_cards.py（仅色值/圆角）。返回 (errors, warns)。"""
     errors, warns = [], []
     for p in sorted(glob.glob(os.path.join(root, "templates", "*.html"))):
+        if os.path.basename(p) == "preview-wrapper.html":
+            continue
         e, w = lint_text(os.path.basename(p),
                          open(p, encoding="utf-8", errors="replace").read())
         errors += e
         warns += w
-    bgm = os.path.join(root, "scripts", "generate_article_bgm.py")
-    if os.path.exists(bgm):
-        e, w = lint_text("generate_article_bgm.py",
-                         open(bgm, encoding="utf-8", errors="replace").read(),
+    audio_py = os.path.join(root, "scripts", "audio_cards.py")
+    if os.path.exists(audio_py):
+        e, w = lint_text("audio_cards.py",
+                         open(audio_py, encoding="utf-8", errors="replace").read(),
                          css_checks=False)
         errors += e
         warns += w

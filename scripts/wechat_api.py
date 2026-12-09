@@ -20,6 +20,7 @@ import json
 import mimetypes
 import os
 import re
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -70,7 +71,7 @@ def _check(result: dict[str, Any], step: str) -> dict[str, Any]:
     code = result.get("errcode")
     if code not in (None, 0):
         hint = ERRCODE_HINTS.get(int(code), "")
-        raise WechatError(f"微信接口 {step} 失败：errcode={code} {result.get('errmsg', '')}" + (f"（{hint}）" if hint else ""),
+        raise WechatError(f"微信接口 {step} 失败：errcode={code}" + (f"（{hint}）" if hint else ""),
                           errcode=int(code), step=step)
     return result
 
@@ -86,7 +87,7 @@ def _request(req: urllib.request.Request, step: str, timeout: float = 60) -> dic
     except urllib.error.HTTPError as exc:
         raise WechatError(f"微信接口 {step} HTTP {exc.code}", step=step) from exc
     except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
-        raise WechatError(f"微信接口 {step} 连不上：{exc}", step=step) from exc
+        raise WechatError(f"微信接口 {step} 连接失败（{type(exc).__name__}）", step=step) from exc
     try:
         data = json.loads(raw.decode("utf-8"))
     except ValueError as exc:
@@ -129,9 +130,15 @@ def access_token(app_id: str, secret: str, *, force: bool = False) -> str:
     if not token:
         raise WechatError("微信 token 响应缺 access_token", step="token")
     try:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({"token": token, "expires_at": time.time() + int(data.get("expires_in", 7200))}), encoding="utf-8")
-        os.chmod(cache, 0o600)
+        cache.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temporary = tempfile.mkstemp(prefix=".wechat-token-", dir=cache.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump({"token": token, "expires_at": time.time() + int(data.get("expires_in", 7200))}, stream)
+            os.replace(temporary, cache)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temporary)
     except OSError:
         pass  # 缓存写不进去不影响本次调用
     return str(token)
@@ -363,10 +370,41 @@ def _tunnel():
             finally:
                 _OPENER = None
     except RuntimeError as exc:
-        raise WechatError(f"SSH 隧道不可用：{exc}", step="tunnel") from exc
+        raise WechatError("SSH 白名单出口不可用；检查私有隧道配置和主机信任", step="tunnel") from exc
 
 
 WHITELIST_ERRCODES = (40164, 40165)
+
+
+def load_wechat_credentials(*, required: bool = True) -> tuple[str, str]:
+    """从环境变量或 ~/.config/sansheng-write/wechat.env 读取微信凭证（绝不回显密钥值）。"""
+    app_id = os.environ.get("WECHAT_APP_ID", "").strip()
+    secret = os.environ.get("WECHAT_APP_SECRET", "").strip()
+    if app_id and secret:
+        return app_id, secret
+
+    env_override = os.environ.get("SANSHENG_WRITE_WECHAT_ENV", "").strip()
+    env_file = Path(env_override).expanduser() if env_override else (Path.home() / ".config" / "sansheng-write" / "wechat.env")
+    if env_file.is_file():
+        for raw in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k == "WECHAT_APP_ID" and not app_id:
+                app_id = v
+            elif k == "WECHAT_APP_SECRET" and not secret:
+                secret = v
+    if app_id and secret:
+        return app_id, secret
+    if not required:
+        return "", ""
+    raise WechatError(
+        f"缺少 WECHAT_APP_ID / WECHAT_APP_SECRET（请在 {env_file} 中配置，chmod 600）",
+        step="credentials",
+    )
 
 
 def publish_draft(*, html: str, base_dir: Path, cover: Path, title: str, digest: str, app_id: str, secret: str,
