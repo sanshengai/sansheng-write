@@ -98,6 +98,11 @@ def check_markdown(
             errors.append(f"[L{ln}] {label}：「{m.group(0)[:48]}」")
 
     annotated = _mask_non_prose_lines(text)
+    body = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    body = re.sub(r"\A\s*---\s*\n.*?\n---[ \t]*(?:\n|$)", "", body, count=1, flags=re.S)
+    if not any(s.strip() and not re.match(r"^\s*(?:#{1,6}(?:\s|$)|[-*_ ]+$)", s)
+               for s in body.splitlines()):
+        errors.append("正文为空，标题、元数据或注释不能代替正文")
     h2_count = 0
 
     for ln, line, is_prose in annotated:
@@ -118,6 +123,7 @@ def check_markdown(
         # 4. 全角破折号 —— 检查（跳过 `>` 引文行与行内代码）
         if dash_style == "--" and not s.startswith(">"):
             cleaned = re.sub(r"`[^`]+`", "", line)
+            cleaned = re.sub(r'“[^”\n]+”|「[^」\n]+」|『[^』\n]+』|"[^"\n]+"', "", cleaned)
             if "——" in cleaned:
                 errors.append(f"[L{ln}] 出现全角破折号「——」，请统一改为「--」：{s[:50]}")
 

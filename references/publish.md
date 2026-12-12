@@ -25,7 +25,7 @@ python3 "$SKILL/scripts/write.py" handoff --dir <文章目录>
 
 ## 二、正式发表后的自动收尾（`finalize`）
 
-作者在公众号后台完成原创声明、赞赏与正式发布并给出 `mp.weixin.qq.com` 永久链接后，一条命令跑完收尾：
+作者在公众号后台完成原创声明、赞赏与正式发布并给出 `mp.weixin.qq.com` 永久链接后，核对本人、本篇及已有收尾授权。参考链接不触发收尾。仅排除官网时可用 `--no-website`，其余写入也需授权。完整收尾命令：
 
 ```bash
 python3 "$SKILL/scripts/write.py" finalize "<微信永久链接>" --dir <文章目录>

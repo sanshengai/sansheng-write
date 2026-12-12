@@ -26,8 +26,7 @@ python -m pytest -q                  # 全绿才提 PR
 - [ ] 没有新增硬编码的 hex 色值。要加就先加进 `profile.example/brand.yaml` 的令牌表，
       再在 `format_layout.py` 的 `_THEME_DEFAULTS` 里登记映射；`scripts/lint_templates.py` 会检查
 - [ ] 没有引入任何真实文章 / 真实语料作为测试夹具。测试一律用 `tests/golden/_synthetic_*/` 下的合成件
-- [ ] 改了 `scripts/format_layout.py` 或 `scripts/contracts.py`？先读 `scripts/README.md` 的
-      「跨脚本契约」一节 -- 那两个文件有别的脚本 import 它们的常量
+- [ ] 修改排版或检查时，核对 `scripts/format_layout.py`、`scripts/checks.py` 与调用方的测试。
 
 ## 改什么最有价值
 
@@ -42,7 +41,7 @@ python -m pytest -q                  # 全绿才提 PR
 
 - 把某位真实作者的文章 / 风格手册塞进仓库（版权问题，也不该由我替你选模仿对象）
 - 用某个具体品牌的配色 / 署名替换中性默认值
-- 为了让测试变绿而放宽契约门（`scripts/contracts.py` 里的硬门是有意设计的）
+- 为了让测试变绿而移除真实的安全或完整性校验
 
 ### 关于「文档里为什么还有人名」
 

@@ -116,3 +116,10 @@ def test_check_article_dir_missing_draft_rejected(tmp_path: Path) -> None:
     res = checks.check_article_dir(tmp_path)
     assert res["ok"] is False
     assert any("定稿.md" in e for e in res["errors"])
+
+def test_editorial_quotes_and_body():
+    from checks import check_markdown
+    for text in ("", "  ", "# 标题", "# 标题\n\n## 小标题\n<!-- 注释 -->", "---\na: b\n---\n# 标题"):
+        assert not check_markdown(text)["ok"]
+    assert check_markdown("他说：“那是——春天。”")["ok"]
+    assert not check_markdown("“原话——在这里”正文——仍需校对。")["ok"]
