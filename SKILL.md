@@ -2,7 +2,7 @@
 name: sansheng-write
 description: 写、改、润色或排版中文长文与公众号文章，交付微信草稿箱、官网发布与跨平台交接包。普通短回复、代码文档、晨报或视频制作不触发。
 metadata:
-  version: "4.0.0"
+  version: "4.0.1"
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Agent, TodoWrite]
 ---
 
