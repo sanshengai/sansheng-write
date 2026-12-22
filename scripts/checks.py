@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""checks.py -- 确定性防泄底与结构硬检（v4.0：只拦真事故，零文风干预）。
+"""checks.py -- 确定性防泄底与结构硬检（只拦真事故，零文风干预）。
 
 设计原则：
   - 绝不做文风/词频/句长/加粗数量/形副词比例等主观或 Goodhart 判罚；
@@ -16,6 +16,8 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -37,8 +39,11 @@ _PLACEHOLDER_RULES: list[tuple[str, str]] = [
     (r"\b20\d{2}-XX-XX\b|20\d{2}年X+月|X+月X+日", "未填写的日期占位符"),
 ]
 
-_FENCED_CODE_RE = re.compile(r"```[\s\S]*?```", re.M)
-_FRONTMATTER_RE = re.compile(r"\A---\s*\n[\s\S]*?\n---\s*\n?")
+# 合法属性闭合后只会接空白、「/」或「>」；紧跟其他字符说明值里嵌了未转义的双引号。
+_BROKEN_STYLE_RE = re.compile(r'\bstyle\s*=\s*"[^"<>]*"(?=[^\s/>])', re.I)
+_SOURCE_STAMP_RE = re.compile(r'<meta name="sansheng-source" content="([0-9a-f]{64})">')
+_LAYOUT_META_KEYS = ("lead", "lead_line1", "lead_line2", "lead_subtitle", "lead_tag1", "lead_tag2",
+                     "tags", "part_subtitles", "table_widths")
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _BARE_URL_RE = re.compile(r"(?<![\"'=(])https?://[^\s<>)\"']+")
 
@@ -75,6 +80,27 @@ def _mask_non_prose_lines(raw: str) -> list[tuple[int, str, bool]]:
         if in_html_block and "</section>" in s and s.endswith("</section>"):
             in_html_block = False
     return out
+
+
+_QUOTED_RE = re.compile(r'“[^”\n]+”|「[^」\n]+」|『[^』\n]+』|"[^"\n]+"|`[^`\n]+`|\]\([^)\n]*\)')
+
+
+def replace_fullwidth_dashes(text: str) -> str:
+    """把正文里的「——」换成「--」；引文行、代码与引号内的原话保持原貌。"""
+    out = []
+    for _, line, is_prose in _mask_non_prose_lines(text):
+        if is_prose and "——" in line and not line.strip().startswith(">"):
+            pos, parts = 0, []
+            for m in _QUOTED_RE.finditer(line):
+                parts += [_dash(line[pos:m.start()]), m.group(0)]
+                pos = m.end()
+            line = "".join(parts + [_dash(line[pos:])])
+        out.append(line)
+    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
+
+
+def _dash(segment: str) -> str:
+    return re.sub(r"[ \t]*——[ \t]*", " -- ", segment)
 
 
 def check_markdown(
@@ -122,10 +148,9 @@ def check_markdown(
 
         # 4. 全角破折号 —— 检查（跳过 `>` 引文行与行内代码）
         if dash_style == "--" and not s.startswith(">"):
-            cleaned = re.sub(r"`[^`]+`", "", line)
-            cleaned = re.sub(r'“[^”\n]+”|「[^」\n]+」|『[^』\n]+』|"[^"\n]+"', "", cleaned)
+            cleaned = _QUOTED_RE.sub("", line)
             if "——" in cleaned:
-                errors.append(f"[L{ln}] 出现全角破折号「——」，请统一改为「--」：{s[:50]}")
+                errors.append(f"[L{ln}] 出现全角破折号「——」，请统一改为「--」（check --fix 可自动改）：{s[:50]}")
 
         # 5. 图片引用存在性与微信格式兼容性
         for m in _MD_IMAGE_RE.finditer(line):
@@ -169,7 +194,7 @@ def check_html(html: str) -> dict[str, Any]:
         errors.append('HTML 缺少正文容器（<div id="output"> 或 <section>）')
     if "<!-- ✏️" in html:
         errors.append("HTML 残留「编辑建议」草稿注释")
-    if re.search(r'style="[^"]*font-family\s*:[^"]*"[^"]*"', html, re.I):
+    if _BROKEN_STYLE_RE.search(html):
         errors.append("style 属性内存在嵌套双引号（微信编辑器会破坏组件）")
     if "linear-gradient(" in html.lower():
         warnings.append("HTML 含 linear-gradient 渐变背景，微信深色模式可能触发兼容告警或发脏")
@@ -177,8 +202,44 @@ def check_html(html: str) -> dict[str, Any]:
     return {"ok": len(errors) == 0, "errors": errors, "warnings": warnings}
 
 
-def check_article_dir(article_dir: Path, *, dash_style: str = "--") -> dict[str, Any]:
-    """检查整个文章目录（定稿.md + article-meta.yaml + 可选 定稿.html）。"""
+def _load_meta(article_dir: Path) -> dict[str, Any]:
+    meta_path = article_dir / "article-meta.yaml"
+    if not meta_path.is_file():
+        return {}
+    import yaml
+    return yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {}
+
+
+def layout_fingerprint(article_dir: Path) -> str:
+    """定稿正文与会进入排版的元数据的指纹；标题、摘要等不影响 HTML 的字段不计入。"""
+    d = Path(article_dir)
+    meta = _load_meta(d)
+    relevant = {k: meta[k] for k in _LAYOUT_META_KEYS if meta.get(k)}
+    h = hashlib.sha256((d / "定稿.md").read_bytes())
+    h.update(json.dumps(relevant, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8"))
+    return h.hexdigest()
+
+
+def stamp_html(article_dir: Path) -> None:
+    """排版完成后把来源指纹写进 <head>（不进入微信正文），供交付前判断 HTML 是否过期。"""
+    p = Path(article_dir) / "定稿.html"
+    html = _SOURCE_STAMP_RE.sub("", p.read_text(encoding="utf-8"))
+    tag = f'<meta name="sansheng-source" content="{layout_fingerprint(article_dir)}">'
+    p.write_text(html.replace("</head>", f"{tag}</head>", 1), encoding="utf-8")
+
+
+def html_is_stale(article_dir: Path) -> bool | None:
+    """True=定稿改过但没重新排版；None=旧版产物没有指纹，无法判断。"""
+    m = _SOURCE_STAMP_RE.search((Path(article_dir) / "定稿.html").read_text(encoding="utf-8"))
+    return None if m is None else m.group(1) != layout_fingerprint(article_dir)
+
+
+def check_article_dir(article_dir: Path, *, dash_style: str = "--", for_delivery: bool = False) -> dict[str, Any]:
+    """检查整个文章目录（定稿.md + article-meta.yaml + 可选 定稿.html）。
+
+    for_delivery=True 用于交草稿与交接：过期的 定稿.html 直接拦下。写作途中只提示，
+    因为旧 HTML 的问题会随重新排版消失，不该挡住正文检查。
+    """
     d = Path(article_dir).resolve()
     if not d.is_dir():
         return {"ok": False, "errors": [f"文章目录不存在：{d}"], "warnings": []}
@@ -187,12 +248,7 @@ def check_article_dir(article_dir: Path, *, dash_style: str = "--") -> dict[str,
     if not md_path.is_file():
         return {"ok": False, "errors": [f"缺少定稿文件：{md_path}"], "warnings": []}
 
-    meta: dict[str, Any] = {}
-    meta_path = d / "article-meta.yaml"
-    if meta_path.is_file():
-        import yaml
-        meta = yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {}
-
+    meta = _load_meta(d)
     md_res = check_markdown(
         md_path.read_text(encoding="utf-8"),
         article_dir=d,
@@ -204,6 +260,13 @@ def check_article_dir(article_dir: Path, *, dash_style: str = "--") -> dict[str,
 
     html_path = d / "定稿.html"
     if html_path.is_file():
+        stale = html_is_stale(d)
+        if stale:
+            msg = "定稿或排版元数据在上次排版后改过，请重新运行 write.py render"
+            (errors if for_delivery else warnings).append(f"[HTML] {msg}")
+            return {"ok": len(errors) == 0, "errors": errors, "warnings": warnings}
+        if stale is None and for_delivery:
+            warnings.append("[HTML] 旧版排版产物没有来源指纹，无法确认是否与定稿同步")
         h_res = check_html(html_path.read_text(encoding="utf-8"))
         errors.extend(f"[HTML] {e}" for e in h_res["errors"])
         warnings.extend(f"[HTML] {w}" for w in h_res["warnings"])

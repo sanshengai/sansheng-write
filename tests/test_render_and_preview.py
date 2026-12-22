@@ -122,3 +122,37 @@ def test_lint_templates_passes() -> None:
         text=True,
     )
     assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_short_news_renders_without_lead_h2_or_placeholder_copy(tmp_path: Path) -> None:
+    (tmp_path / "article-meta.yaml").write_text("title: 一条短讯\nmode: news\n", encoding="utf-8")
+    (tmp_path / "定稿.md").write_text("# 一条短讯\n\n官方今天发布了新版本，一段话说完。\n", encoding="utf-8")
+    r = subprocess.run([sys.executable, str(SCRIPTS_DIR / "write.py"), "render", str(tmp_path)], env=_env(), capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    html = (tmp_path / "定稿.html").read_text(encoding="utf-8")
+    assert "LEAD-SECTION-START" not in html
+    for filler in ("深度拆解", "硬核干货", "底层逻辑", "技术评测"):
+        assert filler not in html
+
+
+def test_footer_works_with_few_or_no_past_articles(tmp_path: Path) -> None:
+    import generate_recommend_html as rec
+
+    cover = tmp_path / "cover.png"
+    cover.write_bytes(b"x")
+    art = lambda n: {"title": f"第{n}篇", "date": "", "digest": "", "link": f"https://mp.weixin.qq.com/s/{n}", "cover": str(cover)}
+    empty, picked = rec.generate_recommend_html([])
+    assert picked == [] and "推荐阅读" not in empty and "mp-common-profile" in empty
+    assert [a["title"] for a in rec.generate_recommend_html([art(1), art(2)])[1]] == ["第1篇", "第2篇"]
+    assert [a["title"] for a in rec.generate_recommend_html([art(n) for n in range(1, 7)])[1]] == ["第1篇", "第3篇", "第5篇"]
+
+
+def test_partially_filled_lead_keeps_accent_bar_without_empty_text(tmp_path: Path) -> None:
+    import re
+
+    (tmp_path / "article-meta.yaml").write_text("title: 标题\nlead:\n  line1: 只有一行\n", encoding="utf-8")
+    (tmp_path / "定稿.md").write_text("# 标题\n\n正文一段。\n", encoding="utf-8")
+    subprocess.run([sys.executable, str(SCRIPTS_DIR / "write.py"), "render", str(tmp_path)], env=_env(), capture_output=True, check=True)
+    lead = (tmp_path / "定稿.html").read_text(encoding="utf-8").split("LEAD-SECTION-START")[1].split("LEAD-SECTION-END")[0]
+    assert "只有一行" in lead and "height: 3px" in lead
+    assert not re.search(r'<(span|section) style="[^"]*font-size[^"]*"></', lead)

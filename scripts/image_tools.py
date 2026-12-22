@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""image_tools.py -- 纯 Python 图片处理与 sansheng-image 双轨调度（v4.0，零 Node 依赖）。
+"""image_tools.py -- 纯 Python 图片处理与 sansheng-image 调度。
 
 职责：
-  1. 批量/单张生图委派：读取 JSON 计划（jobs: [{id, prompt, aspect, out, refs?}]），
-     调用同级 sansheng-image 的 sb.py：
-       - >=4 张自动走 `sb.py raw-batch`（触发 OpenAI Batch API 5 折）；
-       - 1-3 张走 `sb.py raw-generate`；
-       - 兼容宿主内置轨道（如 Antigravity image-generator 输出的 JPG/PNG），不做格式歧视。
+  1. 成品提示词的直接出图：读取 JSON 计划（jobs: [{id, prompt, aspect, out, refs?}]），
+     统一交同级 sansheng-image 的 `sb.py raw-batch`。用哪个服务、是否走批量折扣、额度冷却，
+     都由 sansheng-image 自己的配置决定，这里不重复判断。
   2. 品牌水印与微信压缩（纯 Python Pillow，取代 27.8 MB add_logo.js + jimp）：
        - 自动将 .webp / .avif 转为微信支持的 PNG/JPG；
+       - 转换或压缩后换了扩展名时，原图移到 过程记录/原图/，并同步改 定稿.md 里的引用；
        - 按 profile 品牌 Logo（brand/logo.png 或 logo-black.png）在右下角半透明合成；
        - 自动跳过封面、二维码、白名单截图与已加水印标记；
        - 压缩至微信正文图片预算内（默认 <= 980 KB，长边 <= 1600 px）。
@@ -23,6 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_ROOT = SCRIPT_DIR.parent
@@ -44,14 +44,28 @@ def find_sansheng_image_sb() -> Path | None:
     return None
 
 
+def _size_for_aspect(aspect: str, long_edge: int = 1536) -> str:
+    """画幅比例 → 边长为 16 倍数的像素尺寸。"""
+    try:
+        w, h = (float(x) for x in aspect.split(":"))
+        if w <= 0 or h <= 0:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"画幅写法应为「宽:高」，收到：{aspect!r}") from None
+    if w == h:
+        return "1024x1024"
+    scale = long_edge / max(w, h)
+    return "x".join(str(max(16, round(v * scale / 16) * 16)) for v in (w, h))
+
+
 def dispatch_image_plan(
     plan_path: Path,
     *,
     article_dir: Path,
-    batch_threshold: int = 4,
+    batch_threshold: int | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """把图片计划委派给 sansheng-image（>=batch_threshold 自动走 raw-batch 5 折）。"""
+    """把图片计划委派给 sansheng-image；batch_threshold 仅在显式指定时覆盖它的配置。"""
     if not plan_path.is_file():
         raise FileNotFoundError(f"找不到配图计划：{plan_path}")
     data = json.loads(plan_path.read_text(encoding="utf-8"))
@@ -77,36 +91,25 @@ def dispatch_image_plan(
             "aspect": str(job.get("aspect") or "16:9"),
             "out": str(out_path.resolve()),
         }
+        # OpenAI 族只认 size、不看 aspect；两个都给，换服务时画幅才不会变成方图。
+        entry["size"] = str(job.get("size") or _size_for_aspect(entry["aspect"]))
         if job.get("refs"):
             entry["refs"] = [str((article_dir / r).resolve() if not Path(r).is_absolute() else Path(r)) for r in job["refs"]]
         normalized_jobs.append(entry)
 
-    use_batch = len(normalized_jobs) >= batch_threshold
-    if use_batch:
-        batch_file = article_dir / "过程记录" / "image-batch-jobs.json"
-        batch_file.parent.mkdir(parents=True, exist_ok=True)
-        batch_file.write_text(json.dumps(normalized_jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        cmd = [sys.executable, str(sb), "raw-batch", "--jobs-file", str(batch_file)]
-        if dry_run:
-            return {"mode": "raw-batch", "count": len(normalized_jobs), "command": cmd, "jobs": normalized_jobs}
-        subprocess.run(cmd, check=True)
-        return {"mode": "raw-batch", "count": len(normalized_jobs), "outputs": [j["out"] for j in normalized_jobs]}
-
-    # 1-3 张：实时 raw-generate
-    commands: list[list[str]] = []
-    for j in normalized_jobs:
-        cmd = [sys.executable, str(sb), "raw-generate", "--prompt", j["prompt"], "--aspect", j["aspect"], "--out", j["out"]]
-        for ref in j.get("refs") or []:
-            cmd += ["--ref", ref]
-        commands.append(cmd)
-        if not dry_run:
-            subprocess.run(cmd, check=True)
-    return {
-        "mode": "raw-generate",
-        "count": len(normalized_jobs),
-        "commands": commands if dry_run else None,
-        "outputs": [j["out"] for j in normalized_jobs],
-    }
+    batch_file = article_dir / "过程记录" / "image-batch-jobs.json"
+    cmd = [sys.executable, str(sb), "raw-batch", "--jobs-file", str(batch_file)]
+    if batch_threshold is not None:
+        cmd += ["--threshold", str(batch_threshold)]
+    if dry_run:
+        return {"mode": "raw-batch", "count": len(normalized_jobs), "command": cmd, "jobs": normalized_jobs}
+    batch_file.parent.mkdir(parents=True, exist_ok=True)
+    batch_file.write_text(json.dumps(normalized_jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, text=True)
+    missing = [j["id"] for j in normalized_jobs if not Path(j["out"]).is_file()]
+    if proc.returncode != 0 or missing:
+        raise RuntimeError(f"sansheng-image 出图未完成（退出码 {proc.returncode}，缺 {missing or '无'}）：{proc.stdout.strip()[-800:]}")
+    return {"mode": "raw-batch", "count": len(normalized_jobs), "outputs": [j["out"] for j in normalized_jobs]}
 
 
 def _find_logo(profile_dir: Path) -> Path | None:
@@ -186,23 +189,39 @@ def compress_for_wechat(
         if not converted and not needs_resize and img_path.stat().st_size <= max_bytes:
             return img_path
 
-        if out_path.suffix.lower() in (".jpg", ".jpeg") or im.mode not in ("RGBA", "LA"):
-            rgb = im.convert("RGB")
-            for q in (88, 82, 75, 68, 60):
-                rgb.save(out_path, "JPEG", quality=q, optimize=True, progressive=True)
-                if out_path.stat().st_size <= max_bytes:
-                    break
-        else:
+        if out_path.suffix.lower() == ".png":
             im.save(out_path, "PNG", optimize=True)
-            if out_path.stat().st_size > max_bytes:
-                jpg_path = out_path.with_suffix(".jpg")
-                rgb = im.convert("RGB")
-                for q in (86, 78, 70, 62):
-                    rgb.save(jpg_path, "JPEG", quality=q, optimize=True, progressive=True)
-                    if jpg_path.stat().st_size <= max_bytes:
-                        break
-                out_path = jpg_path
+            if out_path.stat().st_size <= max_bytes:
+                return out_path
+            out_path = out_path.with_suffix(".jpg")
+        rgb = im.convert("RGB")
+        for q in (88, 82, 75, 68, 60):
+            rgb.save(out_path, "JPEG", quality=q, optimize=True, progressive=True)
+            if out_path.stat().st_size <= max_bytes:
+                break
     return out_path
+
+
+def _is_cover(path: Path) -> bool:
+    return path.stem.lower() in {"cover", "音乐封面", "播客封面", "bgm-cover", "podcast-cover"}
+
+
+def _retire_original(article_dir: Path, old: Path, new: Path) -> None:
+    """换扩展名后收起原图并改正文引用，避免下次重跑又拿原图覆盖已加水印的成品。"""
+    keep = article_dir / "过程记录" / "原图" / old.relative_to(article_dir)
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(old), str(keep))
+    md = article_dir / "定稿.md"
+    if not md.is_file():
+        return
+    text = md.read_text(encoding="utf-8")
+    before, after = (p.relative_to(article_dir).as_posix() for p in (old, new))
+    updated = text
+    for src, dst in {before: after, quote(before): quote(after)}.items():
+        updated = updated.replace(f"]({src}", f"]({dst}").replace(f"](./{src}", f"](./{dst}")
+        updated = updated.replace(f'"{src}"', f'"{dst}"')
+    if updated != text:
+        md.write_text(updated, encoding="utf-8")
 
 
 def process_article_images(
@@ -213,7 +232,8 @@ def process_article_images(
     max_bytes: int = DEFAULT_MAX_BYTES,
 ) -> dict[str, Any]:
     """扫描文章 素材/ 下全部静态图：可选加水印 + 微信兼容压缩。"""
-    assets_dir = Path(article_dir) / "素材"
+    article_dir = Path(article_dir).resolve()
+    assets_dir = article_dir / "素材"
     if not assets_dir.is_dir():
         return {"processed": 0, "watermarked": 0, "converted": [], "files": []}
 
@@ -234,16 +254,23 @@ def process_article_images(
         if not p.is_file() or p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".avif"):
             continue
         rel = p.relative_to(article_dir).as_posix()
+        if _is_cover(p) and p.suffix.lower() not in (".webp", ".avif"):
+            continue  # 封面走素材接口，上限与正文图不同，保留原尺寸
         new_p = compress_for_wechat(p, max_bytes=max_bytes)
         if new_p != p:
+            _retire_original(article_dir, p, new_p)
             converted.append((rel, new_p.relative_to(article_dir).as_posix()))
             p = new_p
             rel = p.relative_to(article_dir).as_posix()
         if logo and not _should_skip_watermark(p) and rel not in done_set:
             if apply_watermark_pillow(p, logo):
                 watermarked += 1
+                small = compress_for_wechat(p, max_bytes=max_bytes)
+                if small != p:
+                    _retire_original(article_dir, p, small)
+                    converted.append((rel, small.relative_to(article_dir).as_posix()))
+                    rel = converted[-1][1]
                 done_set.add(rel)
-                compress_for_wechat(p, max_bytes=max_bytes)
         processed += 1
         files.append(rel)
 

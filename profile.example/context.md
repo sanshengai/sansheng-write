@@ -16,4 +16,5 @@
 
 - First-person, eye-level, direct, grounded in real observations.
 - Use `--` instead of fullwidth `——` for Chinese dashes.
+- Title habits (prefixes, fixed patterns) go here if you have any; otherwise titles are free.
 - State sources naturally in prose ("according to docs", "in my test") without piling defensive disclaimers at the end of every paragraph.

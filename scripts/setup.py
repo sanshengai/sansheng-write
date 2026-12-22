@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""setup.py -- 交互式配置引导（v4.0）：只收集你启用的可选模块配置。
+"""setup.py -- 交互式配置引导：只收集你启用的可选模块配置。
 
     python scripts/setup.py
 
@@ -49,12 +49,13 @@ MODULES: list[dict[str, Any]] = [
         "key": "podcast",
         "section": "podcast",
         "name": "双主持播客（双引擎，不弹前台窗口）",
-        "what": "从定稿生成 64k 单声道 MP3 + faststart M4A 双主持播客，支持 notebooklm-py 无头或自备 Drama 3 命令",
-        "need": "ffmpeg + notebooklm-py 登录态（或自备 drama3_command）",
+        "what": "从定稿生成 64k 单声道 MP3 + faststart M4A 双主持播客，支持 NotebookLM 命令行或自备 Drama 3 脚本",
+        "need": "ffmpeg + 已登录的 notebooklm 或 nlm 命令（或 Drama 3 脚本与音色目录）",
         "without": "完全不影响写作、排版与公众号草稿箱",
         "fields": [
             ("engine", "默认引擎（notebooklm 或 drama3）", False),
-            ("drama3_command", "Drama 3 外部命令模板（支持 {source_file} {output} {title}；用 notebooklm 可留空）", False),
+            ("drama3_script", "Drama 3 批量脚本路径（只用 notebooklm 可留空）", False),
+            ("drama3_voice_dir", "Drama 3 音色目录（内有 <角色>.wav 与 prompt_text；只用 notebooklm 可留空）", False),
             ("focus_prompt", "播客主持风格提示词（单行或提示词文件路径，可留空）", False),
         ],
         "switches": [
@@ -115,7 +116,7 @@ def _current_state(brand_cfg: dict[str, Any], mod: dict[str, Any]) -> tuple[bool
         enabled = bool(sec.get("command") or sec.get("cover_command"))
         return enabled, sec
     if mod["key"] == "podcast":
-        enabled = bool(sec.get("enabled") or sec.get("drama3_command"))
+        enabled = bool(sec.get("enabled"))
         return enabled, sec
     if mod["key"] == "website":
         enabled = bool(sec.get("website_command"))
@@ -184,7 +185,7 @@ def main() -> int:
         return 2
 
     print("=" * 64)
-    print("  sansheng-write v4.0 可选模块配置引导")
+    print("  sansheng-write 可选模块配置引导")
     print("=" * 64)
     print()
     print("  主线功能（选题 / 大纲 / 正文 / 冷读改稿 / 标题 / 微信排版与预览）零配置可用。")

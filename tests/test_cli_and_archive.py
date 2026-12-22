@@ -76,7 +76,7 @@ def test_physical_archive_works_without_state_json_and_blocks_conflicts(tmp_path
     archive_root = tmp_path / "archive"
     archive_root.mkdir()
 
-    # v4.0 无 .state.json 也能正常归档
+    # 没有 .state.json 也能正常归档
     receipt = physical_archive.archive_article(src, archive_root, delete_source=False)
     assert receipt["placement"] == "created"
     target = archive_root / src.name

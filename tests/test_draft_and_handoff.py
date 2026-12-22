@@ -135,3 +135,93 @@ def test_handoff_exports_schema_v4_and_rejects_missing_draft(tmp_path: Path) -> 
     empty_dir.mkdir()
     with pytest.raises(RuntimeError):
         handoff.export_publish_manifest(empty_dir)
+
+
+def _render(article_dir: Path) -> None:
+    import write
+
+    assert write.main(["render", "--dir", str(article_dir)]) == 0
+
+
+def test_rendered_article_can_be_delivered_and_stale_html_is_blocked(tmp_path: Path) -> None:
+    """用真实排版产物走一遍，而不是手写 HTML：4.0.x 的检查曾误拦所有正常排版稿。"""
+    _prepare_article(tmp_path)
+    _render(tmp_path)
+    assert draft_publish.publish_draft(tmp_path, dry_run=True)["warnings"] == []
+    assert handoff.export_publish_manifest(tmp_path).is_file()
+
+    md = tmp_path / "定稿.md"
+    md.write_text(md.read_text(encoding="utf-8") + "\n排版后又加的一段。\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="render"):
+        draft_publish.publish_draft(tmp_path, dry_run=True)
+    with pytest.raises(RuntimeError, match="render"):
+        handoff.export_publish_manifest(tmp_path)
+    _render(tmp_path)
+    assert draft_publish.publish_draft(tmp_path, dry_run=True)["dry_run"] is True
+
+
+def test_image_or_cover_change_makes_a_new_draft(tmp_path: Path) -> None:
+    _prepare_article(tmp_path)
+    _render(tmp_path)
+    seen = {draft_publish.publish_draft(tmp_path, dry_run=True)["content_sha256"]}
+    for name in ("fig1.png", "cover.png"):
+        Image.new("RGB", (640, 480), (200, 10, 10)).save(tmp_path / "素材" / name)
+        seen.add(draft_publish.publish_draft(tmp_path, dry_run=True)["content_sha256"])
+    assert len(seen) == 3
+
+
+def test_unknown_submission_is_not_retried_blindly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _prepare_article(tmp_path)
+    _render(tmp_path)
+    monkeypatch.setattr(wx, "load_wechat_credentials", lambda required=True: ("id", "secret"))
+    calls: list[str] = []
+
+    def _fail(step: str, errcode: int | None):
+        def run(**_: Any) -> dict[str, Any]:
+            calls.append(step)
+            raise wx.WechatError("boom", step=step, errcode=errcode)
+        return run
+
+    # 微信明确拒绝或建稿前失败：可以直接重试
+    for step, code in (("draft/add", 45009), ("uploadimg", None)):
+        monkeypatch.setattr(wx, "publish_draft", _fail(step, code))
+        with pytest.raises(wx.WechatError):
+            draft_publish.publish_draft(tmp_path)
+    # 建稿请求发出后断线：结果不明，停下来核对
+    monkeypatch.setattr(wx, "publish_draft", _fail("draft/add", None))
+    with pytest.raises(wx.WechatError):
+        draft_publish.publish_draft(tmp_path)
+    n = len(calls)
+    with pytest.raises(RuntimeError, match="草稿箱"):
+        draft_publish.publish_draft(tmp_path)
+    assert len(calls) == n
+    with pytest.raises(wx.WechatError):
+        draft_publish.publish_draft(tmp_path, confirm_not_created=True)
+    assert len(calls) == n + 1
+
+
+def test_wechat_spec_is_accepted_by_distribute(tmp_path: Path) -> None:
+    import subprocess
+
+    import audio_cards
+
+    _prepare_article(tmp_path)
+    pod = tmp_path / "dist" / "podcast" / "audio.mp3"
+    pod.parent.mkdir(parents=True)
+    pod.write_bytes(b"ID3fake")
+    audio_cards.upsert_card(tmp_path / "定稿.md", "podcast", "双人对谈")
+    _render(tmp_path)
+    spec = handoff.export_wechat_spec(tmp_path, account="main")
+    data = json.loads(spec.read_text(encoding="utf-8"))
+    assert [s["id"] for s in data["media_slots"]] == ["podcast"]
+    assert "【发布媒体:podcast】" in (spec.parent / "article.html").read_text(encoding="utf-8")
+    with pytest.raises(ValueError):
+        handoff.export_wechat_spec(tmp_path, account="中文名")
+
+    publish = SKILL_DIR.parent / "sansheng-distribute" / "scripts" / "publish.py"
+    if not publish.is_file():
+        pytest.skip("同级没有 sansheng-distribute")
+    sealed = spec.parent / "sealed.json"
+    for argv in (["seal", str(spec), "--output", str(sealed)], ["check", str(sealed)]):
+        r = subprocess.run([sys.executable, str(publish), "--state-dir", str(tmp_path / "state"), *argv], capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr

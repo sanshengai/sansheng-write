@@ -208,10 +208,6 @@ def generate_recommend_html(articles=None):
     if articles is None:
         articles = parse_articles_from_works()
 
-    if not articles:
-        print("❌ 未找到任何文章")
-        return None
-
     # 寻找包含有效链接的文章
     valid_articles = [a for a in articles if a["link"] and a["link"] != "暂无" and not a["link"].startswith("#")]
 
@@ -229,13 +225,12 @@ def generate_recommend_html(articles=None):
     # 纯封面图版（2026-05-30）：只推「有封面」的文章，按「一三五」取第 1/3/5 篇。
     # 某篇拉不到封面则被过滤掉、自动顺延到就近的有封面文章；3 篇天然不重复。
     cover_articles = [a for a in valid_articles if _has_cover(a)]
-    top_articles = cover_articles[0:5:2]
-
+    # 不足 5 篇就有几篇放几篇；一篇都没有也照常给关注卡，不挡住新用户和旧封面已归档的机器。
+    top_articles = cover_articles[0:5:2] if len(cover_articles) >= 5 else cover_articles[:3]
     if len(top_articles) < 3:
-        print(f"⚠️ 有封面的有效文章不足 5 篇（当前仅 {len(cover_articles)} 篇），无法按「一三五」取出 3 篇推荐")
-        return None
+        print(f"⚠️ 有封面的已发布文章只有 {len(cover_articles)} 篇，推荐阅读放 {len(top_articles)} 篇")
 
-    html_parts = [
+    html_parts = [] if not top_articles else [
         '<!-- 推荐阅读 -->',
         '<section style="margin: 48px 8px 0;">',
         '  <section style="text-align: center; margin-bottom: 24px;">',
@@ -249,8 +244,9 @@ def generate_recommend_html(articles=None):
         card_html = generate_single_card_html(article, idx)
         html_parts.append(card_html)
 
-    html_parts.append('</section>')
-    
+    if top_articles:
+        html_parts.append('</section>')
+
     # 关注卡片（微信官方组件）—— 身份卡字段全部来自 profile/brand.yaml 的 identity 节。
     # identity.platform != "wechat" 时整块不渲染（比如你不发公众号）。
     # ⚠️ 三个必须条件（排查确认，勿改结构）：
@@ -320,11 +316,7 @@ def main(argv=None):
 
     print("🔄 正在生成推荐文章 HTML...")
 
-    result = generate_recommend_html()
-    if result is None:
-        return 1
-
-    html, articles = result
+    html, articles = generate_recommend_html()
 
     print("\n" + "=" * 60)
     print("📋 推荐文章信息")

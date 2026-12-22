@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""bgm_tools.py -- 文章主题曲与方向 A 无字版画封面生成（v4.0：纯外部命令槽，零 Lyria 3 死代码）。
+"""bgm_tools.py -- 文章主题曲与方向 A 无字版画封面生成（调用 profile 配置的外部命令）。
 
 工作流：
   1. 解析 <文章目录>/MiniMax-主题曲生成单.md（歌名 / 风格提示词 / 歌词 / 封面单一静物意象 / 色域）；
@@ -53,7 +53,18 @@ def parse_music_brief(brief_path: Path) -> dict[str, str]:
                     return val
         return default
 
-    title = _field([
+    def _section(names: list[str]) -> str:
+        for name in names:
+            m = re.search(rf"(?ms)^##+\s*[^\n]*{name}[^\n]*\n(.*?)(?=^##+\s|\Z)", text)
+            if m:
+                body = m.group(1).strip()
+                # 优先取围栏代码块内正文
+                cb = re.search(r"```[a-zA-Z0-9_-]*\n([\s\S]*?)```", body)
+                return cb.group(1).strip() if cb else body
+        return ""
+
+    named = _section(["歌名", "曲名"]).strip("《》「」\"'`* ")
+    title = (named if "\n" not in named else "") or _field([
         r"(?:歌名|曲名|标题|Title)\s*[:：]\s*(.+)",
         r"^#\s+(?:主题曲[：:\s]*)?(.+)$",
     ], default=brief_path.parent.name)
@@ -64,23 +75,14 @@ def parse_music_brief(brief_path: Path) -> dict[str, str]:
         r"(?:封面意象|单一意象|Motif)\s*[:：]\s*(.+)",
     ], default="")
 
-    def _section(names: list[str]) -> str:
-        for name in names:
-            m = re.search(
-                rf"(?ms)^##+\s*[^\n]*{name}[^\n]*\n(.*?)(?=^##+\s|\Z)",
-                text,
-            )
-            if m:
-                body = m.group(1).strip()
-                # 优先取围栏代码块内正文
-                cb = re.search(r"```[a-zA-Z0-9_-]*\n([\s\S]*?)```", body)
-                return cb.group(1).strip() if cb else body
-        return ""
-
     prompt = _section(["风格提示词", "Style Prompt", "音乐风格", "Prompt"])
     lyrics = _section(["完整歌词", "歌词", "Lyrics"])
     if not prompt:
         prompt = _field([r"(?:风格|Style)\s*[:：]\s*(.+)"])
+
+    for label, value in (("歌名", title), ("风格提示词", prompt), ("歌词", lyrics), ("封面意象", motif)):
+        if "{{" in value:
+            raise ValueError(f"主题曲生成单的「{label}」还是模板占位符：{brief_path}")
 
     return {
         "title": title,

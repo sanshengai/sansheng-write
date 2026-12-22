@@ -1,4 +1,4 @@
-# sansheng-write · 强模型时代的中文长文写作与出版引擎（v4.0）
+# sansheng-write · 强模型时代的中文长文写作与出版引擎
 
 > **把「写得像你自己」还给大模型与真实语料，把「绝不出错的排版、音视频、草稿回读与归档」交给确定性 Python 工具。**
 
@@ -10,30 +10,37 @@
 
 ---
 
-## v4.0 的核心立场：为什么删掉 90% 的旧规则？
+## 它怎么分工
 
-前代（v1--v3）诞生于模型能力较弱的年代，堆出了 50 份参考手册、词性比例门、句长配额、套话黑名单和第三方博主模仿手册。实测证明，当底层模型进化到现代强模型后，过密的机械禁令反而制造出「二代 AI 味」-- 免责声明泛滥、句式拘谨、千篇一律的模板腔。
+**写作交给模型和你。** 没有禁用词表、句长配额或仿写手册。动笔前只读两份你自己的东西：`context.md`（你是谁、写给谁）和 `voice-anchors.md`（几段你亲笔写的文字）。参考页讲的是怎么判断，不是必须照填的格式。
 
-v4.0 彻底重构为**「薄写作层 + 硬工程层」**：
+**不能出错的部分交给脚本。** 排版、图片格式、草稿上传、读回核对和归档都是纯 Python 命令，每一步可以单独重跑。
 
-1. **写作层极薄、高自由度**：废除违禁词黑名单、词性/加粗密度门与第三方博主模仿；用作者自己的 3--5 段原声锚点（`voice-anchors.md`）+ 真实素材输入 + 反防御写作原则（直说判断，不堆「仅供参考/各有优劣」垫话）+ 独立冷读三问，让好模型自然写出你的声音。
-2. **四种文体模式按需轻重**：`essay`（随笔/观察，标题与修辞完全自由，默认配主题曲）、`share`（体验/分享，真实截图优先）、`tutorial`（实操教程，可复现命令与截图优先）、`news`（资讯快评，官方信源与核心变化优先）。
-3. **工程层硬且纯 Python**：零 Node.js、零 `node_modules`、零隐式状态机。纯 Python 渲染微信公众号 HTML、生成一键「复制到公众号」的离线 `preview.html`、Pillow 水印与压缩、幂等创建公众号草稿箱并官方 `draft/get` 读回、导出纯 JSON `publish-manifest.json` 交给下游多平台分发 Skill（如 `sansheng-distribute`）。
+**资料用到才读。** `SKILL.md` 只有一张路由表，Agent 按你这次要的东西打开一页参考：
+
+| 你要什么 | 参考页 |
+|---|---|
+| 新文章、大纲、标题 | `references/editorial.md` |
+| 改稿、核事实 | `references/review.md` |
+| 配图、排版 | `references/production.md` |
+| 主题曲、播客 | `references/audio.md` |
+| 草稿、分发交接、发表后收尾、朋友圈转发语 | `references/publish.md` |
+| 换配色 | `references/design-tokens.md` |
+
+四种文章模式（`essay` 随笔、`share` 分享、`tutorial` 教程、`news` 快讯）只决定默认配多少图、要不要音乐，不规定写法。
 
 ---
 
-## 整条工作流一览
+## 一篇文章怎么走完
 
 ```
-选题与真实素材 → 1 页大纲 + 标题候选（按文体模式）→ 正文（读原声锚点，零禁词束缚）
-   → 冷读三问改稿（找空段、找防御废话、找脱轨腔调）
-   → 确定性事故检查（write.py check）
-   → 配图 / 主题曲 / 播客（可选，全按需）
-   → 微信 HTML 排版 + 一键复制预览（write.py render）
-   → 幂等推送公众号草稿箱 + draft/get 读回（write.py draft）
-   → 导出 publish-manifest.json 交给多平台分发（write.py handoff）
-   → 作品入库 / 录入正式链接 / 网站同步 / 物理归档（archive / finalize / physical-archive）
+真实素材 → 写稿 → 通读与核实 → check 查事故
+   → 配图、主题曲、播客（都可选）→ render 排版与预览
+   → draft 建公众号草稿并读回（或 handoff 交给分发 Skill，二选一）
+   → 你在公众号后台正式发表 → finalize 登记作品库、同步网站
 ```
+
+只想改一段或要一条转发语时，不会走完整流程。
 
 ---
 
@@ -43,7 +50,7 @@ v4.0 彻底重构为**「薄写作层 + 硬工程层」**：
 
 | 组件 | 用途 |
 |---|---|
-| 导读栏 | 文首一句话卡片；存在 `素材/hero.png` 时左右分栏，缺图自动退化为全宽导读卡（不强制生图） |
+| 导读栏 | 文首一句话卡片，填了 `lead` 才出现；有 `素材/hero.png` 时左右分栏 |
 | PART 编号 H2 / 时间线 H3 | 清晰章节层级，自动编号 |
 | 划重点卡 / 金句卡 / 提示块 | 左竖条 + 浅色底，暗黑模式安全 |
 | 数字卡 / 步骤条 / 对比块 | 通过 HTML 注释指令触发，手机端稳健渲染 |
@@ -55,9 +62,9 @@ v4.0 彻底重构为**「薄写作层 + 硬工程层」**：
 
 ---
 
-## 极简依赖与三档路径
+## 依赖与三档路径
 
-v4.0 **不再需要 Node.js、bun 或 `npm install`**，仅需 Python 3.10+：
+只需要 Python 3.10+，不需要 Node.js：
 
 ```bash
 pip install pyyaml pillow
@@ -67,8 +74,8 @@ python3 scripts/setup_check.py    # 体检当前可用档位
 | 档位 | 需要什么 | 能跑什么 |
 |---|---|---|
 | ① 写作与排版 | `Python 3.10+`、`PyYAML` | 完整写作方法论、事故防泄底检查、Markdown→微信 HTML、`preview.html` 一键复制、作品台账 |
-| ② 配图与草稿箱 | 再加 `Pillow` + 微信 `appid/secret`（存 `~/.config/sansheng-write/wechat.env`，权限 600） | 水印与微信压缩、`sansheng-image` 批量（≥4 自动 Batch 5 折）/单张派发、幂等建草稿 + `draft/get` 官方读回 |
-| ③ 音频与扩展（全可选） | `ffmpeg` + 自备外部音乐/封面/播客/网站命令 | 主题曲 + 方向 A 无字版画封面、双引擎播客（`notebooklm-py` 无头或 Drama 3，强制 64k 单声道）、独立网站一键同步 |
+| ② 配图与草稿箱 | 再加 `Pillow` + 微信 `appid/secret`（存 `~/.config/sansheng-write/wechat.env`，权限 600） | 水印与微信压缩、转交 `sansheng-image` 出图、建草稿并从官方接口读回核对 |
+| ③ 音频与扩展（全可选） | `ffmpeg` + 自备外部音乐/封面/播客/网站命令 | 主题曲 + 方向 A 无字版画封面、播客（`notebooklm` / `nlm` 命令或 Drama 3，64k 单声道）、独立网站一键同步 |
 
 > 可选模块未配置时完全静默，不报错也不打扰主线。需要启用时运行 `python3 scripts/setup.py`。
 
@@ -92,19 +99,19 @@ $EDITOR ~/my-write-profile/voice-anchors.md
 $EDITOR ~/my-write-profile/brand.yaml
 ```
 
-常用统一命令（全部无状态，随时可重跑）：
+常用命令（都可以单独重跑）：
 
 ```bash
-python3 scripts/write.py new "文章标题" --mode essay    # 新建文章骨架
-python3 scripts/write.py check <文章目录>               # 只查出版事故，零文风干预
-python3 scripts/write.py images <文章目录> --compress   # 压缩/水印（或 --plan 派发 sansheng-image）
-python3 scripts/write.py bgm <文章目录>                 # 调外部命令出主题曲与版画封面（或 --mp3 手工接入）
-python3 scripts/write.py podcast <文章目录>             # 无头生成 64k 单声道双主持播客
-python3 scripts/write.py render <文章目录>              # 生成 微信 HTML + preview.html
-python3 scripts/write.py draft <文章目录>               # 幂等推送公众号草稿箱 + draft/get 读回
-python3 scripts/write.py handoff <文章目录>             # 导出 publish-manifest.json 给多平台分发
-python3 scripts/write.py archive --dir <文章目录>               # 写入作品台账 works.yaml
-python3 scripts/write.py finalize <正式链接> --dir <文章目录>   # 录入正式链接并可选同步网站
+python3 scripts/write.py new "文章标题" --mode essay            # 新建文章目录
+python3 scripts/write.py check --fix --dir <文章目录>           # 归一标点并查出版事故
+python3 scripts/write.py images --compress --dir <文章目录>     # 转格式、水印、压缩（--plan 可出图）
+python3 scripts/write.py bgm --dir <文章目录>                   # 主题曲与封面
+python3 scripts/write.py podcast --dir <文章目录>               # 双人播客
+python3 scripts/write.py render --dir <文章目录>                # 微信 HTML 与 preview.html
+python3 scripts/write.py draft --dir <文章目录>                 # 公众号草稿并读回核对
+python3 scripts/write.py handoff --dir <文章目录>               # 交接包，--wechat-account 另出公众号交接单
+python3 scripts/write.py archive --dir <文章目录>               # 登记作品库
+python3 scripts/write.py finalize <正式链接> --dir <文章目录>    # 发表后收尾
 ```
 
 ---
@@ -129,14 +136,13 @@ ln -s "$(pwd)/sansheng-write" ~/.claude/skills/sansheng-write
 
 ## 多平台分发边界
 
-本 Skill 专注「写好中文长文 + 做好微信排版/音视频 + 稳妥交公众号草稿箱与归档」。
-小红书图文、微博与 X（Twitter）长文分发由独立的 `sansheng-distribute` Skill 承接 -- 两者之间仅通过中性的 `publish-manifest.json`（schema v4）通信，无任何跨仓私有导入耦合。
+小红书、微博、X，以及公众号编辑器里的原生音视频，由独立的 `sansheng-distribute` 承接。两边只通过文件交接：`publish-manifest.json` 提供文章与素材，`wechat-spec.json` 用于公众号草稿。没装它不影响写作、排版和内置草稿。
 
 ---
 
 ## 致谢与灵感来源
 
-v4.0 的「薄写作层 + 反防御写作 + 硬出版工程」架构吸收了开源社区诸多优秀实践：
+这些开源项目给了本仓启发：
 
 - [blader/humanizer](https://github.com/blader/humanizer) 与 [hardikpandya/stop-slop](https://github.com/hardikpandya/stop-slop) -- 识别结构性 AI 腔与空洞修辞
 - [Adkid-Zephyr/anti-defensive-writing-Skill](https://github.com/Adkid-Zephyr/anti-defensive-writing-Skill) -- 反防御写作（先删免责垫话，再用实证立论）

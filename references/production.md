@@ -1,57 +1,69 @@
-# 定稿后制作：配图、排版、主题曲与播客
+# 配图与排版
 
-> 本阶段以低自由度确定性工具为主。所有模块均按文章模式与 profile 配置按需启用，未启用即静默。
+正文定下来再做这一步，否则改一段就要重来。
 
-## 一、配图（双轨生图 + 委派 `sansheng-image`）
+## 配图
 
-`sansheng-write` 不再自带独立生图引擎或重型状态机；正文视觉优先用**真实截图与官方原图**，需要 AI 生成封面或解释插图时按以下双轨分工：
+先问这张图替读者省了什么。能用真实截图和官方原图就不画。氛围图少而好，不为凑数。封面默认 `2.35:1`，正文图按内容选比例，手机上要看得清。
 
-1. **批量 / 高密中文 / 特殊画幅（默认主线）**：
-   - `2.35:1` 公众号封面、高密度中文信息图、透明底 PNG、或整篇 **>= 4 张**生图，统一经 `sansheng-image`（`sb.py make` / `sb.py raw-batch`）走官方 OpenAI `gpt-image-2.6` 产线，>= 4 张自动触发 **OpenAI Batch API 5 折**。
-   - 快捷入口：`python3 "$SKILL/scripts/write.py" images --plan <plan.json> --dir <文章目录>`（>= 4 张自动调 `sb.py raw-batch`，1--3 张调 `sb.py raw-generate`）。
-2. **宿主内置免费轨道（Antigravity 等支持时）**：
-   - 单张/少量无字或少字插画、常规比例（`1:1 / 3:4 / 4:3 / 16:9 / 9:16`）可直接使用宿主内置生图工具（输出 JPG/PNG 均可，无需强制 PNG），产出落进 `<文章目录>/素材/` 即可。
-3. **水印与压缩（纯 Python Pillow，零 Node 依赖）**：
-   ```bash
-   python3 "$SKILL/scripts/write.py" images --brand-only --dir <文章目录>
-   ```
-   自动将 `.webp`/`.avif` 转为微信兼容 PNG/JPG、叠加 profile 品牌水印（跳过白名单/二维码）并压缩到微信上传预算内（<= 1 MB）。
-4. **不再强制 `hero.png`**：公众号已有 `2.35:1` 封面，正文第一屏直接用真实截图或首张正文图破墙，不再多画一张 `hero.png`。
+需要生成时，按手里有什么选一条路：
 
-## 二、排版与一键预览
+- **只有想法**（要讲什么、想要什么风格）：交给 `sansheng-image`，由它选画风、组织版式、检查文字。成图放进 `素材/`。
+- **已有写好的提示词**：写成计划文件，由本 Skill 转交出图。
 
-1. **Markdown 组件语法（按需使用，不强塞）**：
-   - 导读：在 `article-meta.yaml` 填 `lead.line1 / line2 / subtitle / tags`；
-   - H2 / H3：只写纯标题，不手写编号（自动转 PART 编号与时间线样式）；
-   - 重点标绿：`<mark>核心词</mark>`；
-   - 划重点卡：`> **划重点**` + 列表；普通引用块 `>` 转重点段强调卡；末尾带 `-- 出处` 转金句卡；
-   - 文末深读 / 信息来源：使用 `templates/deep-read-section.html` 与 `templates/sources-section.html` 标记块（`news` / `share` 等无需硬塞所有块）。
-2. **一键排版 + 微信深色模式校验 + 本地预览页**：
-   ```bash
-   python3 "$SKILL/scripts/write.py" render --dir <文章目录>
-   ```
-   产出：
-   - `定稿.html`：纯内联样式、微信兼容的品牌 HTML（自动检测深色模式易发脏渐变背景并给出提示）；
-   - `preview.html`：带右上角**「一键复制到公众号」**按钮的本地预览页，浏览器核验版式后可直接复制兜底粘贴。
+  ```bash
+  python3 "$SKILL/scripts/write.py" images --plan plan.json --dir <文章目录>
+  ```
 
-## 三、主题曲与封面（按模式可选）
+  ```json
+  [
+    {"id": "cover", "prompt": "……", "out": "素材/cover.png", "aspect": "2.35:1"},
+    {"id": "fig1",  "prompt": "……", "out": "素材/fig1.png",  "aspect": "3:4"}
+  ]
+  ```
 
-`essay` 模式默认启用，`share` / `tutorial` / `news` 按需。
+  先加 `--dry-run` 可看到将要执行的命令。用哪家服务、是否批量、额度用完怎么办，都由 `sansheng-image` 的配置决定。
 
-1. 写好 `<文章目录>/MiniMax-主题曲生成单.md`（参考 `templates/minimax-music-brief.template.md`，含歌名、风格提示词、歌词、方向 A 封面单一静物意象与色域）。
-2. 运行：
-   ```bash
-   python3 "$SKILL/scripts/write.py" bgm --dir <文章目录>
-   ```
-   - 若 profile 配置了 `music.command`（如 Colab L4 MiniMax-Music3），自动出歌、写 `_music-manifest.json` 并在 `定稿.md` 幂等写入主题曲卡；
-   - 若 profile 配置了 `music.cover_command`（如 `music_steward.py generate-cover`），同步按**方向 A（编辑版画纸感无字 1:1）**生成 `音乐封面.png`；
-   - 未配置外部命令时，交付生成单等待作者提供 MP3，收到后执行 `write.py bgm --mp3 <路径>` 接入。
+- **宿主自带生图工具**：简单插图可直接用，存进 `素材/`。
 
-## 四、文章播客（双引擎可选，严格 64k 单声道）
+图片齐了以后统一处理一次：
 
-支持两种引擎（均禁止自动弹出前台浏览器抢焦点）：
+```bash
+python3 "$SKILL/scripts/write.py" images --compress --dir <文章目录>
+```
 
-1. **`notebooklm`（默认，基于 `notebooklm-py`）**：后台检查认证（`notebooklm auth check --test --json`，凭证失效即停止并提示刷新，不弹前台窗口）→ 异步生成双人对谈音频 → 转码为合规 `64k 单声道`（MP3 供微信上传 + `.m4a` faststart 供官网 COS 播放）→ 写入播客卡。
-2. **`drama3`（可选开源替代，基于 `sandy-colab-gpu`）**：先由写作模型将正文改写为自然双人对谈剧本（`dist/podcast/script.json`），再运行 `write.py podcast --engine drama3` 交 Colab GPU 合成，完全不依赖 Google 登录态。
+它转换微信不支持的格式、加品牌水印并压缩。扩展名变了会同步改正文引用，原图留在 `过程记录/原图/`，重复运行不会重复加水印。封面不加水印。不想要水印加 `--no-watermark`。
 
-若 profile 配置了 `music.cover_command` 且 `cover_stages` 含 `podcast_cover`，播客封面自动沿用同一套方向 A 无字版画风格，保持全篇视觉统一。
+## 排版
+
+```bash
+python3 "$SKILL/scripts/write.py" render --dir <文章目录>
+```
+
+得到 `定稿.html`（交草稿用）和 `preview.html`（浏览器打开，带一键复制按钮）。看一遍预览再交付，重点看手机宽度下的表格、图片和卡片。
+
+### 可用组件
+
+普通 Markdown 已经能排出完整文章。组件在确实帮读者看懂时才用。
+
+| 想要 | 这样写 |
+|---|---|
+| 导读栏 | `article-meta.yaml` 的 `lead` 填 `line1`、`line2`、`subtitle`、`tags`，不填就没有 |
+| 章节副标题 | `article-meta.yaml` 的 `part_subtitles`，数量与 H2 一致 |
+| 主题色短语 | `<mark>词</mark>`，次色用 `<mark class="2">词</mark>` |
+| 划重点 | `> **划重点**`，下面接列表 |
+| 强调段 | 普通引用块 `>` |
+| 金句 | 引用块末尾写 `-- 出处` |
+| 深读、信息来源 | 复制 `templates/deep-read-section.html`、`templates/sources-section.html` 填写 |
+
+数字卡、步骤条和左右对比用注释指令，单独成行：
+
+```html
+<!-- stat: 300|美元|赠送额度 ; 90|天|有效期 -->
+<!-- steps: 注册 || 创建密钥 || 调用 -->
+<!-- compare: 旧做法|手动复制 || 新做法|一键完成 -->
+```
+
+推荐阅读和关注卡由脚本根据作品库生成。
+
+改品牌配色和圆角见 [design-tokens.md](design-tokens.md)。

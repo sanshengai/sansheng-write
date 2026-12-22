@@ -26,7 +26,7 @@ git config core.hooksPath .githooks
 |---|---|
 | `.env` 里的 API key（只读、不打印、报错时打码） | `<数据目录>/` 下你的文章与 `works.yaml` |
 | `profile/` 下你的品牌配置与语料 | 排版产出的 HTML / 图片 |
-| 你让它读的文章草稿 | `playbook.md` / `lessons.yaml`（你的写作规则） |
+| 你让它读的文章草稿 | `context.md` / `voice-anchors.md`（你的背景与原声段落） |
 
 它**不会**把你的语料、草稿或密钥发送到任何地方。生图 / 发布是你显式调用时
 才会打对应的 API，端点在 `.env.example` 里写明。

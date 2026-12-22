@@ -1,61 +1,74 @@
 ---
 name: sansheng-write
-description: 写、改、润色或排版中文长文与公众号文章，交付微信草稿箱、官网发布与跨平台交接包。普通短回复、代码文档、晨报或视频制作不触发。
+description: 写、改、润色或排版中文长文与公众号文章，也处理文章的标题、配图、主题曲、播客和朋友圈转发语，交付微信草稿箱、官网发布与跨平台交接包。普通短回复、代码文档、晨报或视频制作不触发。
 metadata:
   version: "4.0.2"
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Agent, TodoWrite]
 ---
 
-# 中文长文写作与公众号交付引擎
+# 中文长文写作与公众号交付
 
-面向强模型时代的轻核硬链写作系统：**把思考与表达的自由还给大模型和作者本人，把排版、媒体、微信接口与防泄底校验交给确定性脚本。**
+写什么、怎么写由你和作者判断；排版、图片处理、草稿上传和归档由脚本保证。本页足够开工，其余资料用到哪一步再读哪一页。
 
-> 运行要求 Python 3.10+（零 Node 依赖）。配图默认委派同级 `sansheng-image`，社媒多平台分发（小红书 / 微博 / X / 微信原生音视频补全）默认委派同级 `sansheng-distribute`。
+## 按这次要的东西走
 
-## 自由度边界（核心设计原则）
+只做用户要的那一段。改一句话不启动配图，要一条转发语不启动整篇写作。
 
-- **高自由度（写作、选材、结构、标题、语感）**：只读 profile 的 `context.md` 与 `voice-anchors.md`（精选 5--8 段作者原声）以及本篇一手素材。不用禁用词表、句式配额或机械模板捆住模型；按内容自然决定节奏与篇幅。
-- **中自由度（配图策划、音频生成单、朋友圈文案）**：贴合文章模式与作者偏好，不硬凑数量。
-- **低自由度（确定性工程链）**：草稿防泄底扫描、Markdown 排版与深色模式校验、图片水印压缩、微信草稿幂等上传与官方读回、作品库登记与官网发布，统一走 `scripts/write.py`，不靠人肉拼装。
-
-## 先选路径与文章模式
-
-| 本轮要什么 | 怎么做 | 按需读取 |
+| 用户要什么 | 读这一页 | 做到什么算完 |
 |---|---|---|
-| 新文章（选题 / 大纲 / 正文） | 先拿作者真实起点与一手素材 → 按模式写稿 → 干净冷读与事实核验 | [editorial.md](references/editorial.md)、[review.md](references/review.md) |
-| 局部改稿 / 润色 / 去 AI 味 | 只修范围内真问题，不破坏作者原声与事实强度 | [review.md](references/review.md) |
-| 定稿后制作（配图 / 音乐 / 播客 / 排版） | `write.py check` → 配图/音频（按模式可选）→ `write.py render` | [production.md](references/production.md) |
-| 交草稿 / 跨平台分发 / 正式发表收尾 | `write.py draft` 或 `write.py handoff`；核对本人本篇的收尾授权后 `write.py finalize` | [publish.md](references/publish.md) |
+| 新文章、大纲、标题、换开头 | [editorial.md](references/editorial.md) | `定稿.md` 立得住，事实有出处 |
+| 改稿、润色、去 AI 味、核事实 | [review.md](references/review.md) | 只动了该动的地方，说清改了什么 |
+| 配图、封面、排版、预览 | [production.md](references/production.md) | `定稿.html` 与 `preview.html` 看过没问题 |
+| 主题曲、文章播客 | [audio.md](references/audio.md) | 音频能播，已接进正文 |
+| 交草稿、多平台交接、正式发表后收尾、转发语 | [publish.md](references/publish.md) | 有官方读回，或交接单通过检查 |
+| 改配色、圆角、模板 | [design-tokens.md](references/design-tokens.md) | 预览里看到新样式 |
 
-### 四种可调整的参考模式。只在相应制作阶段读取作者偏好。结构、图量和音乐随交付目标调整，局部改字不启动制作。
+动笔或改稿前，先读作者 profile 里的 `context.md`（我是谁、写给谁、有哪些习惯）和 `voice-anchors.md`（作者原声）。位置由 `SANSHENG_WRITE_PROFILE_DIR` 指定，不确定就运行 `scripts/setup_check.py`，它会打印出来。作者写在 profile 里的偏好优先于本 Skill 的默认做法，用户当下说的话优先于两者。
 
-| 模式 | 典型题材 | 标题与结构 | 视觉默认 | 主题曲 & 播客 |
-|---|---|---|---|---|
-| `essay` | 随笔、个人复盘、行业洞察、人物与书房 | 标题全自由，作者定即可；允许从真实处境起笔 | 封面 + 少量高质感图/真实截图 | 主题曲默认开，播客按需 |
-| `share` | 自研工具、产品、开源项目、好物安利 | 第一屏亮成果与入口，不拿内部返工/门禁当卖点 | **真实截图为主** + 封面 | 可选（不强绑） |
-| `tutorial` | 实操教程、配置排错、工具上手 | 结果先行、步骤可复制、附真实报错与回滚 | **步骤截图为主** + 封面 | 默认关（可选） |
-| `news` | 新模型发布、行业大事件速评 | 先交代有出处的事实，比较多个对象时可用表；自然交代出处，禁法务免责腔 | **官方原图 + 网友截图** | 默认关（抢时效） |
+## 四种文章模式
 
-## 常用 CLI（`scripts/write.py`，无状态幂等）
+模式决定默认投入，不规定写法。拿不准时按读者打开文章想得到什么来选。
 
-所有命令支持 `--dir <文章目录>`（默认当前目录）：
+| 模式 | 适合 | 默认制作 |
+|---|---|---|
+| `essay` | 随笔、复盘、观察、人物 | 封面加少量图，配主题曲 |
+| `share` | 工具、产品、开源项目、好物 | 封面加真实截图 |
+| `tutorial` | 教程、配置、排错 | 封面加步骤截图 |
+| `news` | 新发布、行业事件 | 封面加官方原图，抢时效 |
+
+## 命令
+
+`SKILL` 指本文件所在目录。命令都可以单独重跑，用 `--dir <文章目录>` 指定文章，参数看 `<命令> --help`。
 
 ```bash
-python3 "$SKILL/scripts/write.py" new "<选题名>" --mode essay|share|tutorial|news
-python3 "$SKILL/scripts/write.py" check                  # 防泄底与结构硬检（零文风干预）
-python3 "$SKILL/scripts/write.py" images --plan ...      # 委派 sansheng-image（>=4 张走 Batch 5 折）或纯 Python 水印压缩
-python3 "$SKILL/scripts/write.py" bgm                    # 按 profile music.command 生成主题曲与方向 A 封面
-python3 "$SKILL/scripts/write.py" podcast                # notebooklm-py 无弹窗或 drama3 生成 64k 单声道播客
-python3 "$SKILL/scripts/write.py" render                 # 排版微信 HTML + 一键复制预览页 preview.html
-python3 "$SKILL/scripts/write.py" draft                  # 微信草稿箱幂等创建 + 官方 draft/get 读回
-python3 "$SKILL/scripts/write.py" handoff                # 导出中立 publish-manifest.json 交给 sansheng-distribute
-python3 "$SKILL/scripts/write.py" finalize <永久链接>    # 作品库登记 + 音频上云 + 官网上线 + 朋友圈文案基线
-python3 "$SKILL/scripts/write.py" physical-archive       # SHA-256 复验搬运到永久归档目录
+W="$SKILL/scripts/write.py"
+python3 "$W" new "<选题>" --mode essay   # 建文章目录
+python3 "$W" check                       # 查出版事故，--fix 顺手归一标点
+python3 "$W" images                      # 出图，或处理现有图片
+python3 "$W" bgm                         # 主题曲
+python3 "$W" podcast                     # 文章播客
+python3 "$W" render                      # 排版并生成预览页
+python3 "$W" draft                       # 建公众号草稿并读回
+python3 "$W" handoff                     # 导出给分发 Skill 的交接包
+python3 "$W" archive                     # 登记作品库
+python3 "$W" finalize "<正式链接>"        # 正式发表后的收尾
+python3 "$W" physical-archive            # 校验后搬到永久归档目录
 ```
 
-## 不可妥协的底线
+改过 `定稿.md` 就重新 `render`。`draft` 和 `handoff` 会拒绝过期的排版。
 
-1. **真实性**：绝不编造数字、日期、版本、引语或第一人称经历；缺事实就去搜，搜不到就删或明确说不知道。
-2. **授权与读回**：交草稿须有草稿授权和官方读回，失败复用 `_release-attempt.json`，原创、赞赏和正式发表由作者完成。收尾先核本人账号、文章目录、标题或标识、永久链接和本轮意图。`finalize` 可触发归档、音频上传和官网发布，仅执行已获授权的范围。参考链接、他人文章或归属不明时不触发写入。
-3. **标点**：作者正文按配置统一，默认用 `--`。原文引语和代码保留原貌，作者批注不混入成稿。
-4. **未启用即静默**：主题曲、播客、社媒分发与官网同步均为可选模块；profile 未配置时静默跳过，不在输出中制造噪声。
+## 与其他 Skill 的分工
+
+对方没安装时，写作、排版和草稿照常可用。
+
+- **`sansheng-image`** 决定画风、版式、生图服务和费用。本 Skill 只交代这张图要讲什么、放在哪、什么比例。
+- **`sansheng-distribute`** 负责小红书、微博、X，以及公众号编辑器里的原生音视频。本 Skill 用 `handoff` 交接，不代它登录或发布。
+- 作曲、配音和网站发布由 profile 里配置的命令完成，没配置就跳过，不必向用户报告缺失。
+- 系列课程、晨报、视频各有自己的 Skill。它们可以调用这里的检查、排版和草稿命令，内容规则以它们自己的为准。
+
+## 底线
+
+1. **不编造**：数字、日期、版本、引语和作者的亲身经历都要有来源。查不到就删掉，或写明不知道。
+2. **不越权**：写稿、交草稿、正式发表是三次不同的授权。原创声明、赞赏和正式发表由作者本人点。`finalize` 会写作品库、上传音频并更新官网，只在确认是作者本人的这一篇、并且作者要求收尾时运行。随手贴来的参考链接不算。
+3. **不谎报**：草稿以官方读回为准。提交结果不明时先去草稿箱核对，不要重复提交。
+4. **保留原貌**：引语、代码和界面原文照录。作者写在 `「」` 里的批注按意思执行，不写进正文。

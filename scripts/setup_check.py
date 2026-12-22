@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""setup_check.py -- sansheng-write v4.0 轻量环境体检（零 Node 依赖；未启用可选模块静默）。"""
+"""setup_check.py -- sansheng-write 轻量环境体检（零 Node 依赖；未启用可选模块静默）。"""
 from __future__ import annotations
 
 import importlib.util
@@ -33,7 +33,7 @@ def main() -> int:
         return 1
 
     print("=" * 56)
-    print("  sansheng-write v4.0 环境体检")
+    print("  sansheng-write 环境体检")
     print("=" * 56)
 
     py_ok = sys.version_info >= (3, 10)
@@ -68,13 +68,15 @@ def main() -> int:
     pcfg = pc.podcast_config()
     if pcfg.get("enabled"):
         ff_ok = bool(shutil.which("ffmpeg"))
-        nb_ok = bool(shutil.which("notebooklm"))
-        d3_ok = Path(str(pcfg.get("drama3_script") or "")).is_file()
+        nb = next((c for c in ("notebooklm", "nlm") if shutil.which(c)), "")
+        script = Path(str(pcfg.get("drama3_script") or ""))
+        voices = Path(str(pcfg.get("drama3_voice_dir") or ""))
+        d3_ok = script.is_file() and bool(pcfg.get("drama3_voice_dir")) and (voices / "prompt_text").is_file()
         print("\n【可选 · 文章播客】")
-        print(f"  {OK if ff_ok else BAD} ffmpeg      {'已安装' if ff_ok else '缺失（转码 64k 单声道必需）'}")
-        print(f"  {OK if nb_ok else WARN} notebooklm  {'已安装' if nb_ok else '未安装（pip install notebooklm-py）'}")
+        print(f"  {OK if ff_ok else BAD} ffmpeg      {'已安装' if ff_ok else '缺失（转码必需）'}")
+        print(f"  {OK if nb else WARN} NotebookLM  {f'{nb} 已安装（登录状态在生成时检查）' if nb else '未安装 notebooklm 或 nlm 命令'}")
         if pcfg.get("drama3_script"):
-            print(f"  {OK if d3_ok else WARN} drama3 备选 {'已就绪' if d3_ok else '脚本未找到'}")
+            print(f"  {OK if d3_ok else WARN} drama3 备选 {'已就绪' if d3_ok else '缺脚本或音色目录（podcast.drama3_voice_dir）'}")
 
     return 0 if (py_ok and yaml_ok) else 1
 

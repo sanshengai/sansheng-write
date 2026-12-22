@@ -123,3 +123,19 @@ def test_editorial_quotes_and_body():
         assert not check_markdown(text)["ok"]
     assert check_markdown("他说：“那是——春天。”")["ok"]
     assert not check_markdown("“原话——在这里”正文——仍需校对。")["ok"]
+
+
+def test_style_quote_check_accepts_normal_html_and_rejects_broken():
+    ok = '<section style="font-family: PingFang SC, sans-serif;"><p class="a" style="color:#333" id="x">字</p><img style="width:1px"/></section>'
+    assert checks.check_html(ok)["errors"] == []
+    for bad in ('<section style="font-family: "PingFang SC", serif;">字</section>',
+                '<section style="font-family: -apple-system, "PingFang SC";">字</section>'):
+        assert checks.check_html(bad)["errors"]
+    assert not checks.check_html("")["ok"]
+
+
+def test_fix_dashes_keeps_quotes_code_and_paths():
+    src = "正文——这里。他说“别——动”，见 `a——b`。\n\n![图](素材/甲——乙.png)\n\n> 引文——原样\n"
+    out = checks.replace_fullwidth_dashes(src)
+    assert out == "正文 -- 这里。他说“别——动”，见 `a——b`。\n\n![图](素材/甲——乙.png)\n\n> 引文——原样\n"
+    assert checks.check_markdown(out)["ok"]

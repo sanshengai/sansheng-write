@@ -1,4 +1,4 @@
-# sansheng-write · A Frontier-Model Chinese Long-Form Writing & Publishing Engine (v4.0)
+# sansheng-write · A Frontier-Model Chinese Long-Form Writing & Publishing Engine
 
 > **Give voice and judgment back to modern LLMs and your own writing samples; keep WeChat typesetting, media processing, idempotent draft upload, and archiving strictly deterministic in pure Python.**
 
@@ -10,15 +10,15 @@
 
 ---
 
-## Why v4.0 Deleted 90% of Legacy Rules
+## How the Work Is Split
 
-Earlier versions (v1--v3) were built for weaker models and accumulated 50 reference docs, POS ratios, bold-density caps, cliché blacklists, and third-party blogger imitation manuals. With modern frontier models, dense prescriptive policing backfired -- producing defensive disclaimers, stiff cadence, and "second-generation AI prose".
+**Writing belongs to the model and you.** No banned-word lists, sentence quotas or imitation manuals. Before drafting, the agent reads two files of your own: `context.md` (who you are, who you write for) and `voice-anchors.md` (a few paragraphs you actually wrote).
 
-v4.0 rebuilds around **Thin Editorial Layer + Hard Engineering Layer**:
+**Scripts own whatever must not go wrong.** Typesetting, image formats, draft upload, readback verification and archiving are pure-Python commands, each safe to rerun on its own.
 
-1. **Thin, high-freedom editorial layer**: No banned-word lists, no sentence/POS quotas, no external-blogger imitation. Voice comes from 3--5 paragraphs of *your own* favorite writing (`voice-anchors.md`), real inputs, anti-defensive writing (state judgments cleanly without hedging disclaimers), and a 3-question cold read.
-2. **Four content modes**: `essay` (full title freedom, BGM on by default), `share` (real screenshots first), `tutorial` (reproducible steps & screenshots first), and `news` (official sources & core shifts first).
-3. **Pure-Python deterministic engineering**: Zero Node.js, zero `node_modules`, zero brittle state machines. Built-in Markdown → WeChat HTML rendering, 1-click "Copy to WeChat" offline `preview.html`, Pillow watermarking/compression, idempotent WeChat API draft creation with `draft/get` readback verification, dual-engine headless podcast (`notebooklm-py` / external Drama 3), external-command BGM & direction-A editorial print covers, and a pure-JSON `publish-manifest.json` handoff to downstream multi-platform distributors such as `sansheng-distribute`.
+**References load on demand.** `SKILL.md` is a short routing table; each kind of request opens one page: `editorial` (drafting), `review` (revision and fact checks), `production` (images and layout), `audio` (theme song and podcast), `publish` (drafts, handoff, wrap-up), `design-tokens` (colors).
+
+Four modes (`essay`, `share`, `tutorial`, `news`) only set default visuals and music. They do not prescribe how to write.
 
 ---
 
@@ -34,22 +34,24 @@ export SANSHENG_WRITE_DATA_DIR=~/my-articles
 export SANSHENG_WRITE_ARCHIVE_DIR=~/article-archive
 ```
 
-Unified stateless CLI (`scripts/write.py`):
+One CLI, every step can be rerun on its own:
 
 ```bash
 python3 scripts/write.py new "Article Title" --mode essay
-python3 scripts/write.py check <article_dir>
-python3 scripts/write.py images <article_dir> --compress
-python3 scripts/write.py bgm <article_dir>
-python3 scripts/write.py podcast <article_dir>
-python3 scripts/write.py render <article_dir>
-python3 scripts/write.py draft <article_dir>
-python3 scripts/write.py handoff <article_dir>
+python3 scripts/write.py check --dir <article_dir>
+python3 scripts/write.py images --compress --dir <article_dir>
+python3 scripts/write.py bgm --dir <article_dir>
+python3 scripts/write.py podcast --dir <article_dir>
+python3 scripts/write.py render --dir <article_dir>
+python3 scripts/write.py draft --dir <article_dir>
+python3 scripts/write.py handoff --dir <article_dir>
 python3 scripts/write.py archive --dir <article_dir>
 python3 scripts/write.py finalize <published_url> --dir <article_dir>
 ```
 
-See [README.md](./README.md) for the complete Chinese documentation and [CHANGELOG.md](./CHANGELOG.md) for v4.0 migration notes.
+Create the WeChat draft with either `draft` or `handoff --wechat-account <alias>` (for `sansheng-distribute`), not both.
+
+See [README.md](./README.md) for the complete Chinese documentation and [CHANGELOG.md](./CHANGELOG.md) for changes and migration notes.
 
 ## License
 

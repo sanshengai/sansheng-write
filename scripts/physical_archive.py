@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Safely move one finished article from a worktree into a permanent archive.
 
-The registry command ``pipeline.py archive`` intentionally remains metadata-only.
+The registry command ``write.py archive`` intentionally remains metadata-only.
 This module handles the separate filesystem handoff after every article writer has
 stopped: snapshot, stage, SHA-256 verify, place, and optionally remove the source.
 """

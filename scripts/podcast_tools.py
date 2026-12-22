@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""podcast_tools.py -- 文章播客双引擎（v4.0：notebooklm-py 无弹窗 + sandy-colab-gpu Drama 3，严格 64k 单声道）。
+"""podcast_tools.py -- 文章播客双引擎（NotebookLM 后台命令行 / Drama 3 外部脚本，严格 64k 单声道）。
 
 红线：
   - 严禁自动拉起前台浏览器登录（绝不调用会弹窗抢焦点的 `nlm login`）；
@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -67,18 +70,110 @@ def transcode_speech_deliverables(source: Path, out_dir: Path, *, bitrate: str =
     return {"mp3": mp3_out, "m4a": m4a_out}
 
 
+POLL_INTERVAL = 30
+POLL_TIMEOUT = 45 * 60
+DOWNLOAD_RETRIES = 10  # 状态显示完成后，音频文件可能还要几分钟才能下载
+
+
 def _check_notebooklm_cli() -> tuple[str | None, str]:
-    """优先使用 notebooklm-py（无弹窗后台认证），其次仅只读检查 nlm（绝不触发 nlm login）。"""
-    nb = shutil.which("notebooklm")
-    if nb:
-        proc = subprocess.run([nb, "auth", "check", "--test", "--json"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    """找一个登录有效的 NotebookLM 命令行；只读检查，绝不触发会弹窗的登录。"""
+    problems = []
+    for name, check, kind, fix in (
+        ("notebooklm", ["auth", "check", "--test", "--json"], "notebooklm-py", "notebooklm auth refresh"),
+        ("nlm", ["login", "--check"], "nlm", "nlm login"),
+    ):
+        cli = shutil.which(name)
+        if not cli:
+            continue
+        proc = subprocess.run([cli, *check], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         if proc.returncode == 0:
-            return nb, "notebooklm-py"
-        return None, "notebooklm-py 认证已失效，请手动运行 `notebooklm auth refresh` 后重试（本脚本不弹窗）"
-    nlm = shutil.which("nlm")
-    if nlm:
-        return nlm, "nlm-legacy"
-    return None, "未安装 notebooklm-py（pip install notebooklm-py），也可改用 --engine drama3"
+            return cli, kind
+        problems.append(f"{name} 登录已失效，请作者自己运行 `{fix}` 后重试")
+    return None, "；".join(problems) or "未安装 NotebookLM 命令行（notebooklm-py 或 nlm），也可改用 --engine drama3 或 --audio <文件>"
+
+
+def _json_call(cmd: list[str], timeout: float = 600) -> Any:
+    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+    if proc.returncode != 0:
+        raise RuntimeError(f"{Path(cmd[0]).name} {' '.join(cmd[1:3])} 失败：{(proc.stderr or proc.stdout).strip()[-400:]}")
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return proc.stdout
+
+
+def _pick_id(payload: Any, *keys: str) -> str:
+    if isinstance(payload, dict):
+        for key in keys:
+            if isinstance(payload.get(key), str) and payload[key].strip():
+                return payload[key].strip()
+        for value in payload.values():
+            if isinstance(value, dict) and (found := _pick_id(value, *keys)):
+                return found
+        return ""
+    m = re.search(r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b", str(payload))
+    return m.group(0) if m else ""
+
+
+def _generate_with_nlm(cli: str, source: Path, title: str, focus: str, lang: str, raw_out: Path) -> dict[str, Any]:
+    """nlm：建笔记本 → 传正文 → 生成 → 轮询 → 下载。进度落盘，中断后重跑接着等，不重复消耗额度。"""
+    state_file = raw_out.parent / "_nlm-state.json"
+    digest = hashlib.sha256(source.read_bytes() + focus.encode("utf-8") + lang.encode()).hexdigest()
+    state: dict[str, Any] = {}
+    if state_file.is_file():
+        saved = json.loads(state_file.read_text(encoding="utf-8"))
+        state = saved if saved.get("source_sha256") == digest else {}
+
+    def save(**changes: Any) -> None:
+        state.update(source_sha256=digest, **changes)
+        state_file.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    if not state.get("notebook_id"):
+        nb = _pick_id(_json_call([cli, "notebook", "create", f"文章播客 {title[:30]}", "--json"]), "notebook_id", "id")
+        if not nb:
+            raise RuntimeError("nlm 没有返回笔记本 ID")
+        save(notebook_id=nb)
+    nb = state["notebook_id"]
+    if not state.get("source_added"):
+        _json_call([cli, "source", "add", nb, "--file", str(source), "--wait"], timeout=660)
+        save(source_added=True)
+    if not state.get("artifact_id"):
+        cmd = [cli, "audio", "create", nb, "--format", "deep_dive", "--language", lang, "--confirm", "--json"]
+        if focus:
+            cmd += ["--focus", focus[:5000]]
+        art = _pick_id(_json_call(cmd), "artifact_id", "id")
+        if not art:
+            raise RuntimeError(f"nlm 没有返回音频 ID，请先在笔记本里核对是否已在生成：https://notebooklm.google.com/notebook/{nb}")
+        save(artifact_id=art)
+    art = state["artifact_id"]
+
+    deadline, status = time.monotonic() + POLL_TIMEOUT, "unknown"
+    while True:
+        res = _json_call([cli, "studio", "status", nb, "--artifact-id", art, "--json"])
+        items = res if isinstance(res, list) else (res.get("artifacts") or [res]) if isinstance(res, dict) else []
+        item = next((a for a in items if art in (a.get("id"), a.get("artifact_id"))), {})
+        status = str(item.get("status") or status)
+        if status == "completed":
+            break
+        if status == "failed":
+            save(artifact_id="")
+            raise RuntimeError(f"NotebookLM 报告生成失败：https://notebooklm.google.com/notebook/{nb}")
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"等待超过 {POLL_TIMEOUT // 60} 分钟（状态 {status}）；进度已保存，稍后重跑同一命令会继续等")
+        time.sleep(POLL_INTERVAL)
+
+    tmp = raw_out.with_suffix(".m4a")
+    for attempt in range(1, DOWNLOAD_RETRIES + 1):
+        try:
+            _json_call([cli, "download", "audio", nb, "--id", art, "-o", str(tmp), "--no-progress"])
+            if tmp.is_file() and tmp.stat().st_size > 0:
+                tmp.replace(raw_out)  # 只是中间件，ffmpeg 按内容识别格式
+                return {"action": "generated", "engine": "nlm", "notebook_id": nb, "artifact_id": art}
+        except RuntimeError:
+            if attempt == DOWNLOAD_RETRIES:
+                raise
+        time.sleep(POLL_INTERVAL)
+    raise RuntimeError("音频已生成但下载为空；进度已保存，稍后重跑同一命令")
 
 
 def _run_notebooklm(article_dir: Path, title: str, raw_out: Path, cfg: dict[str, Any], *, dry_run: bool) -> dict[str, Any]:
@@ -88,43 +183,49 @@ def _run_notebooklm(article_dir: Path, title: str, raw_out: Path, cfg: dict[str,
     md_file = article_dir / "定稿.md"
     if not md_file.is_file():
         raise FileNotFoundError(f"缺少定稿：{md_file}")
-    focus_file = Path(str(cfg.get("focus_prompt") or "")).expanduser()
-    focus_text = focus_file.read_text(encoding="utf-8").strip() if focus_file.is_file() else ""
+    focus_raw = str(cfg.get("focus_prompt") or "").strip()
+    focus_file = Path(focus_raw).expanduser()
+    if focus_raw and not focus_file.is_file():
+        raise FileNotFoundError(f"podcast.focus_prompt 指向的文件不存在：{focus_file}")
+    focus_text = focus_file.read_text(encoding="utf-8").strip() if focus_raw else ""
     lang = str(cfg.get("language") or "zh")
+    if dry_run:
+        return {"action": "dry-run", "engine": kind, "title": title, "source": str(md_file), "language": lang, "raw_out": str(raw_out)}
 
-    if kind == "notebooklm-py":
-        plan = {
-            "engine": "notebooklm-py",
-            "title": title,
-            "source": str(md_file),
-            "language": lang,
-            "raw_out": str(raw_out),
-        }
-        if dry_run:
-            return {"action": "dry-run", **plan}
-        # 1. 创建笔记本 → 2. 添加正文 → 3. 异步生成音频 → 4. 等待并下载精确 artifact
-        nb_json = json.loads(subprocess.check_output([cli, "create", f"Article: {title[:40]}", "--json"], text=True))
-        nb_id = nb_json["notebook"]["id"]
-        src_json = json.loads(subprocess.check_output([cli, "source", "add", str(md_file), "-n", nb_id, "--json"], text=True))
-        src_id = src_json["source"]["id"]
+    raw_out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="sansheng-podcast-") as td:
+        # 只喂作者正文；音频卡里的占位提示不该被主持人念出来
+        source = Path(td) / "article.md"
+        source.write_text(audio_cards.strip_audio_cards(md_file.read_text(encoding="utf-8")), encoding="utf-8")
+        if kind == "nlm":
+            return _generate_with_nlm(cli, source, title, focus_text, lang, raw_out)
+
+        nb_id = _pick_id(_json_call([cli, "create", f"Article: {title[:40]}", "--json"]), "id")
+        src_id = _pick_id(_json_call([cli, "source", "add", str(source), "-n", nb_id, "--json"]), "id")
         subprocess.run([cli, "source", "wait", src_id, "-n", nb_id], check=True)
         gen_cmd = [cli, "generate", "audio", "-n", nb_id, "--language", lang, "--json"]
         if focus_text:
             gen_cmd += ["--instructions", focus_text[:1800]]
-        gen_json = json.loads(subprocess.check_output(gen_cmd, text=True))
-        task_id = gen_json.get("task_id") or gen_json.get("artifact_id")
-        subprocess.run([cli, "artifact", "wait", str(task_id), "-n", nb_id], check=True)
-        raw_out.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run([cli, "download", "audio", str(raw_out), "-a", str(task_id), "-n", nb_id], check=True)
+        task_id = _pick_id(_json_call(gen_cmd), "task_id", "artifact_id")
+        subprocess.run([cli, "artifact", "wait", task_id, "-n", nb_id], check=True)
+        subprocess.run([cli, "download", "audio", str(raw_out), "-a", task_id, "-n", nb_id], check=True)
         return {"action": "generated", "engine": "notebooklm-py", "notebook_id": nb_id, "artifact_id": task_id}
 
-    # nlm-legacy：只读不弹窗
-    if dry_run:
-        return {"action": "dry-run", "engine": "nlm-legacy", "source": str(md_file), "raw_out": str(raw_out)}
-    raise RuntimeError(
-        "检测到旧版 nlm CLI，建议升级至 `pip install notebooklm-py`（支持无弹窗后台续期），"
-        "或改用 `--engine drama3` 走开源 Colab Drama 3，或手工导入 `--audio <mp3>`。"
-    )
+
+def _load_script_lines(script_json: Path) -> list[dict[str, Any]]:
+    data = json.loads(script_json.read_text(encoding="utf-8"))
+    lines = data.get("lines") if isinstance(data, dict) else data
+    if not isinstance(lines, list) or not lines:
+        raise ValueError(f"对谈剧本应为非空数组 [{{\"voice\": \"host_a\", \"text\": \"…\"}}]：{script_json}")
+    jobs = []
+    for i, line in enumerate(lines, 1):
+        voice, text = str(line.get("voice") or "").strip(), str(line.get("text") or "").strip()
+        if not voice or not text:
+            raise ValueError(f"对谈剧本第 {i} 句缺 voice 或 text：{script_json}")
+        # 编号带内容指纹：改过的台词会重新合成，没改的沿用上次成品
+        tag = hashlib.sha256(f"{voice}|{text}".encode("utf-8")).hexdigest()[:8]
+        jobs.append({"id": f"line-{i:04d}-{tag}", "voice": voice, "text": text})
+    return jobs
 
 
 def _run_drama3(article_dir: Path, raw_out: Path, cfg: dict[str, Any], *, dry_run: bool) -> dict[str, Any]:
@@ -136,18 +237,40 @@ def _run_drama3(article_dir: Path, raw_out: Path, cfg: dict[str, Any], *, dry_ru
     drama3_py = Path(str(cfg.get("drama3_script") or "")).expanduser()
     if not drama3_py.is_file():
         raise FileNotFoundError(f"profile 未配置有效 podcast.drama3_script：{drama3_py}")
+    voice_raw = str(cfg.get("drama3_voice_dir") or "").strip()
+    voice_dir = Path(voice_raw).expanduser()
+    if not voice_raw or not (voice_dir / "prompt_text").is_file():
+        raise FileNotFoundError("profile 未配置有效 podcast.drama3_voice_dir（目录内需有 <角色>.wav 与 prompt_text）")
+
+    jobs = _load_script_lines(script_json)
+    jobs_file, parts_dir = raw_out.parent / "drama3-jobs.jsonl", raw_out.parent / "drama3-lines"
     cmd = [
         sys.executable, str(drama3_py),
-        "--manifest", str(script_json),
-        "--out", str(raw_out),
-        "--account", "auto",
-        "--normalize", "--trim-silence", "--format", "mp3",
+        "--jobs", str(jobs_file), "--voice-dir", str(voice_dir), "--out-dir", str(parts_dir),
+        "--account", "auto", "--normalize", "--trim-silence", "--format", "wav",
     ]
     if dry_run:
-        return {"action": "dry-run", "engine": "drama3", "command": cmd}
+        return {"action": "dry-run", "engine": "drama3", "lines": len(jobs), "command": cmd}
     raw_out.parent.mkdir(parents=True, exist_ok=True)
+    jobs_file.write_text("".join(json.dumps(j, ensure_ascii=False) + "\n" for j in jobs), encoding="utf-8")
     subprocess.run(cmd, check=True)
-    return {"action": "generated", "engine": "drama3", "raw_out": str(raw_out)}
+    concat_lines(jobs, parts_dir, raw_out)
+    return {"action": "generated", "engine": "drama3", "lines": len(jobs), "raw_out": str(raw_out)}
+
+
+def concat_lines(jobs: list[dict[str, Any]], parts_dir: Path, raw_out: Path) -> None:
+    """按剧本顺序把逐句音频拼成一条；缺任何一句都报错，不产出漏句的节目。"""
+    parts = [parts_dir / f"{j['id']}.wav" for j in jobs]
+    missing = [p.name for p in parts if not p.is_file() or p.stat().st_size == 0]
+    if missing:
+        raise RuntimeError(f"对谈有 {len(missing)} 句没有合成成功：{missing[:5]}")
+    listing = parts_dir / "concat.txt"
+    listing.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing),
+         "-c:a", "libmp3lame", "-b:a", "192k", str(raw_out)],
+        check=True,
+    )
 
 
 def build_podcast(

@@ -207,11 +207,6 @@ def process_theme(html: str) -> str:
 SCRIPT_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = SCRIPT_DIR.parent / "templates"
 
-# 默认导读栏文案（用于检测是否被覆盖）
-DEFAULT_LEAD_LINE1 = "深度拆解"
-DEFAULT_LEAD_LINE2 = "硬核干货"
-DEFAULT_LEAD_SUBTITLE = "一篇看懂核心要素与底层逻辑"
-
 
 # ===== 【第 2 节】通用工具 log =====
 def log(msg):
@@ -414,25 +409,17 @@ def check_all(html, cwd, meta=None):
     if "linear-gradient(" in html.lower():
         warnings.append("HTML 含 linear-gradient 渐变背景，微信深色模式可能触发兼容提示或发脏")
 
-    # 3. 组件完整性
-    components = {
-        "导读栏": "LEAD-SECTION-START",
-        "H2 格式": None,  # 特殊处理
-        "推荐阅读": "推荐阅读",
-        "关注卡片": "mp-common-profile",
-    }
+    # 3. 文末组件。导读栏与 H2 由文章决定有无；推荐阅读取决于有没有带封面的往期文章。
     import profile_config as _pc_chk
-    has_works = _pc_chk.works_file().is_file() and not _pc_chk.using_example_profile()
-    for name, marker in components.items():
-        if name == "H2 格式":
-            ok = "PART_H2_STYLE" in html
+    if "推荐阅读" not in html:
+        warnings.append("没有推荐阅读（作品库里还没有带封面的已发布文章）")
+    if "mp-common-profile" not in html:
+        ident = _pc_chk.identity()
+        wants_card = (ident.get("platform") or "").lower() == "wechat" and ident.get("biz_id")
+        if wants_card and not _pc_chk.using_example_profile():
+            errors.append("缺少关注卡片组件")
         else:
-            ok = marker in html
-        if not ok:
-            if name in ("推荐阅读", "关注卡片") and not has_works:
-                warnings.append(f"缺少{name}组件（示例 profile 或尚未建立作品库，正式发布前请配置）")
-            else:
-                errors.append(f"缺少{name}组件")
+            warnings.append("没有关注卡片（在 profile 的 identity 里填好公众号信息后会自动出现）")
 
     # 4. 关注卡片 data-id 存在性（biz 来自 profile.identity.biz_id）
     if "mp-common-profile" in html:
@@ -447,13 +434,6 @@ def check_all(html, cwd, meta=None):
     missing_dlp = [img for img in missing_dlp if 'logo-white' not in img and 'logo-black' not in img]
     if missing_dlp:
         warnings.append(f"{len(missing_dlp)} 个 <img> 缺少 data-local-path")
-
-    # 6. 导读栏是否使用了默认文案
-    if DEFAULT_LEAD_LINE1 in html and DEFAULT_LEAD_LINE2 in html:
-        # 检查是否在导读栏区域
-        lead_region = html[:html.find("PART_H2_STYLE") if "PART_H2_STYLE" in html else 5000]
-        if DEFAULT_LEAD_LINE1 in lead_region:
-            warnings.append("导读栏仍使用默认占位文案（深度拆解/硬核干货），建议用 --lead-line1/--lead-line2 自定义")
 
     # 7. 封面图标签是否残留在正文
     # 2026-04-23 收紧：只匹配**本文相对路径**下的 cover（"素材/cover..."），
@@ -1273,6 +1253,11 @@ def process_lead(html, cwd, args):
     # 🔴 剥正文里的 <h1>（与公众号标题重复 + 横杠）
     html = _strip_body_h1(html)
 
+    # 没写导读就不放导读栏；绝不用通用占位文案替作者开场。
+    if not any(getattr(args, k, None) for k in ("lead_line1", "lead_line2", "lead_subtitle")):
+        log("⏭️ 未填写导读文案，跳过导读栏")
+        return _hoist_audio_cards(html, '<div id="output">')
+
     tmpl_path = TEMPLATES_DIR / "lead-section.html"
     if not tmpl_path.exists():
         log(f"❌ 导读栏模板不存在: {tmpl_path}")
@@ -1299,24 +1284,21 @@ def process_lead(html, cwd, args):
     lead = re.sub(r"^\s*<!--[\s\S]*?-->\s*", "", lead, count=1)
 
     # 从命令行参数或默认值填充变量
-    line1 = getattr(args, "lead_line1", None) or "深度拆解"
-    line2 = getattr(args, "lead_line2", None) or "硬核干货"
-    subtitle = getattr(args, "lead_subtitle", None) or "一篇看懂核心要素与底层逻辑"
-    tag1 = getattr(args, "lead_tag1", None) or "技术评测"
-    tag2 = getattr(args, "lead_tag2", None) or "干货实测"
-
-    # 如果全部使用默认值，给出警告
-    if not any([getattr(args, "lead_line1", None), getattr(args, "lead_line2", None),
-                getattr(args, "lead_subtitle", None)]):
-        log("⚠️ 导读栏使用通用默认文案，发布前请传 --lead-line1/--lead-line2/--lead-subtitle 自定义")
+    line1 = getattr(args, "lead_line1", None) or ""
+    line2 = getattr(args, "lead_line2", None) or ""
+    subtitle = getattr(args, "lead_subtitle", None) or ""
+    tag1 = getattr(args, "lead_tag1", None) or ""
+    tag2 = getattr(args, "lead_tag2", None) or ""
 
     lead = lead.replace("{{HERO_LINE1}}", line1)
     lead = lead.replace("{{HERO_LINE2}}", line2)
     lead = lead.replace("{{HERO_SUBTITLE}}", subtitle)
     lead = lead.replace("{{TAG_1}}", tag1)
     lead = lead.replace("{{TAG_2}}", tag2)
+    # 没填的字段不留空壳。只清文字容器：模板里还有靠背景色显示的空装饰条。
+    lead = re.sub(r'\s*<(span|section) style="(?=[^"]*font-size)[^"]*"></\1>', "", lead)
 
-    # Hero 图片（v4.0 可选）：仅当素材目录存在 hero*.png 时渲染右侧小图；
+    # Hero 图片（可选）：仅当素材目录存在 hero*.png 时渲染右侧小图；
     # 缺省不再伪造不存在的 素材/hero.png 引用，改为全宽文字导读卡。
     hero_files = list(Path(cwd).glob("素材/hero*.png")) + list(Path(cwd).glob("素材/hero*.jpg"))
     if hero_files:
@@ -1348,6 +1330,11 @@ def process_lead(html, cwd, args):
     # 主题曲 → 播客版的固定顺序，上移到导读栏下方、正文之前。移动端保持
     # 同宽上下流式排列；不要改成左右两栏压缩微信原生播放器。
     # ============================================================
+    return _hoist_audio_cards(new_html, wrapped_lead)
+
+
+def _hoist_audio_cards(new_html, anchor):
+    """把主题曲、播客卡按固定顺序移到 anchor（导读栏；没有导读时为正文容器）之后。"""
     audio_cards = []
     for start, end in (
         ('AUDIO-CARD-START', 'AUDIO-CARD-END'),
@@ -1361,9 +1348,9 @@ def process_lead(html, cwd, args):
             new_html = new_html.replace(match.group(0), '')
     if audio_cards:
         block = '\n'.join(audio_cards)
-        new_html = new_html.replace(wrapped_lead, f'{wrapped_lead}\n{block}\n', 1)
+        new_html = new_html.replace(anchor, f'{anchor}\n{block}\n', 1)
         labels = '主题曲 + 播客版' if len(audio_cards) == 2 else '音频卡'
-        log(f"✅ {labels}已同级前置至导读栏（Hero图）下方")
+        log(f"✅ {labels}已前置到正文之前")
 
     return new_html
 
@@ -2119,7 +2106,7 @@ def process_wechat_compat(html):
 #  主流程
 # ========================================
 def preflight_markdown(cwd: str):
-    """v4.0 确定性排版前扫描：只拦截真事故（占位符 / AI 残留 / 缺失或非法格式图片 / 全角破折号 / H3 未闭合），
+    """确定性排版前扫描：只拦截真事故（占位符 / AI 残留 / 缺失或非法格式图片 / 全角破折号 / H3 未闭合），
     零文风干预（不再运行旧版加粗密度 / 词汇池 / 词性比例 / 黑名单 / Jev 门禁）。"""
     sys.path.insert(0, str(SCRIPT_DIR))
     import checks

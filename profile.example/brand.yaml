@@ -63,7 +63,9 @@ music:
 
 podcast:
   enabled: false
-  engine: "notebooklm"           # notebooklm | drama3
+  engine: "notebooklm"           # notebooklm (notebooklm or nlm CLI) | drama3
+  drama3_script: ""              # path to a batch TTS script, only for drama3
+  drama3_voice_dir: ""           # folder with <voice>.wav files and prompt_text
   audio_bitrate: "64k"
   audio_channels: 1
 

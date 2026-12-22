@@ -4,7 +4,7 @@
 
 三层：
   ① skill 本体（本仓）      -- 方法论 + 引擎，不含任何私有内容
-  ② profile 覆盖层（你的）  -- 品牌 token / 身份卡 / 人设 / 语料指针，**私有但非密**
+  ② profile 覆盖层（你的）  -- 品牌 token / 身份卡 / 人设 / 原声段落，**私有但非密**
   ③ secrets（.env）        -- API key，**只从 env 读，永不进仓、永不 print**
 
 解析优先级（profile）：
@@ -45,8 +45,6 @@ EXAMPLE_PROFILE = SKILL_DIR / "profile.example"
 ENV_PROFILE = "SANSHENG_WRITE_PROFILE_DIR"
 ENV_DATA = "SANSHENG_WRITE_DATA_DIR"
 ENV_WORKS = "SANSHENG_WRITE_WORKS_FILE"
-ENV_FLYWHEEL = "SANSHENG_WRITE_FLYWHEEL_DIR"
-ENV_GOLDEN_LINES = "SANSHENG_WRITE_GOLDEN_LINES_FILE"
 ENV_WORKSPACE = "SANSHENG_WRITE_WORKSPACE_DIR"
 ENV_ARCHIVE = "SANSHENG_WRITE_ARCHIVE_DIR"
 # 仅供当前 pipeline 及其子进程传播已经校验过的绑定；不从 .env 读取，也不作为
@@ -148,6 +146,9 @@ def bind_workspace(article_dir: str | os.PathLike[str]) -> Path | None:
             )
     else:
         root = _nearest_git_root(article)
+        if root == SKILL_DIR:
+            # 在 Skill 自己的独立仓里启动时，用户的工作区是外层仓（若有）。
+            root = _nearest_git_root(SKILL_DIR.parent) or root
     _set_workspace(root, propagate=True)
     return root
 
@@ -362,7 +363,7 @@ def colors() -> dict:
 
 
 def visual_config() -> dict:
-    """视觉风格配置（v4.0：画风与出图均委派 sansheng-image，此处只读偏好声明）。"""
+    """视觉风格配置（画风与出图均委派 sansheng-image，此处只读偏好声明）。"""
     return brand().get("visual") or {}
 
 
@@ -413,86 +414,7 @@ def distribute_channel(name: str) -> dict:
     return (distribute_config().get("channels") or {}).get(name) or {}
 
 
-def workflow_checkpoints() -> list:
-    """profile 启用的人工检查点闸门（brand.yaml `workflow.checkpoints`）。
-
-    合法值：
-      - "blueprint"：大纲 + 5 标题候选 + 开头候选一包交付后硬停，等作者拍板
-      - "draft"：定稿（磨稿 + 外审修复后）硬停，等作者审读
-    未配置 = 全自动（唯一停顿 = 开头盲选，原默认行为不变）。
-    """
-    wf = brand().get("workflow") or {}
-    cps = wf.get("checkpoints") or []
-    if isinstance(cps, str):
-        cps = [c.strip() for c in cps.split(",")]
-    return [c for c in cps if c in ("blueprint", "draft")]
-
-
-# ===== 【第 2.5 节】学习飞轮状态（playbook / lessons / observations） =====
-#
-# 飞轮文件是「越用越像你」攒出来的**个人数据**，不该写进公开仓的 git 跟踪文件里
-# （公开仓只带空壳模板）。解析顺序：
-#   1. SANSHENG_WRITE_FLYWHEEL_DIR 显式指定
-#   2. 配置了自己的 profile → <profile>/flywheel/（个人数据跟着 profile 走，随你的
-#      私有仓版本化备份——放仓根的话既无备份、又会被 git 操作误伤）
-#   3. 未配置 profile（试用/开发态）→ 仓根（向后兼容，空壳文件就在那里）
-
-def flywheel_dir() -> Path:
-    p = _env_or_dotenv(ENV_FLYWHEEL)
-    if p:
-        d = resolve_config_path(p, setting=ENV_FLYWHEEL)
-    elif not using_example_profile():
-        d = profile_dir() / "flywheel"
-    else:
-        return SKILL_DIR
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
-def playbook_file() -> Path:
-    """learn_edits 编译产物：带置信度的个性化写作规则（写作 Step 4 注入）。"""
-    return flywheel_dir() / "playbook.md"
-
-
-def lessons_file() -> Path:
-    """learn_edits 原始 pattern 记录。"""
-    return flywheel_dir() / "lessons.yaml"
-
-
-def observations_file() -> Path:
-    """运行观察日志（本地自省遥测）。"""
-    return flywheel_dir() / "_skill-observations.jsonl"
-
-
-# ===== 【第 3 节】语料指针（BYO：自带语料才长出你的风格） =====
-
-def corpus_dir() -> Path:
-    return profile_dir() / "corpus"
-
-
-def golden_lines_file() -> Path:
-    """金句库文件。
-
-    默认使用 ``<profile>/corpus/golden-lines.md``；已有个人金句库位于别处时，
-    用 SANSHENG_WRITE_GOLDEN_LINES_FILE 直指真源，避免复制出第二份库。
-    """
-    p = _env_or_dotenv(ENV_GOLDEN_LINES)
-    if p:
-        return resolve_config_path(p, setting=ENV_GOLDEN_LINES)
-    return corpus_dir() / "golden-lines.md"
-
-
-def authors_dir() -> Path:
-    """作者风格手册目录。公开仓只带一套虚构示例，请自建你要模仿的作者手册。"""
-    return corpus_dir() / "authors"
-
-
-def author_compact(name: str) -> Path | None:
-    p = authors_dir() / f"{name}.compact.md"
-    return p if p.is_file() else None
-
-
-# ===== 【第 4 节】secrets（只从 env / .env 读，永不 print） =====
+# ===== 【第 3 节】secrets（只从 env / .env 读，永不 print） =====
 
 def _load_dotenv() -> dict:
     """只读本仓根目录的 .env。
@@ -532,16 +454,6 @@ def load_secret(name: str, *, required: bool = True, hint: str = "") -> str:
     )
 
 
-def redact(text: str) -> str:
-    """把可能出现在日志/报错里的 key 打码。"""
-    import re
-    text = re.sub(r"([?&]key=)[^&\s\"']+", r"\1***", text)
-    text = re.sub(r"\b(AIza[0-9A-Za-z_-]{6})[0-9A-Za-z_-]+", r"\1***", text)
-    text = re.sub(r"\b(AQ\.[A-Za-z0-9_-]{6})[A-Za-z0-9_-]+", r"\1***", text)
-    text = re.sub(r"\b(sk-[A-Za-z0-9]{6})[A-Za-z0-9]+", r"\1***", text)
-    return text
-
-
 def _reset_cache_for_tests() -> None:
     global _workspace
     _cache.clear()
@@ -555,9 +467,6 @@ if __name__ == "__main__":
     print(f"data      : {data_dir()}")
     print(f"works     : {works_file()}")
     print(f"archive   : {physical_archive_dir() or '(未配置)'}")
-    print(f"golden    : {golden_lines_file()}")
-    print(f"flywheel  : {flywheel_dir()}  (playbook / lessons / observations)")
     b = brand()
     print(f"brand     : {b.get('name')}  theme={b.get('theme') or '(default)'}")
     print(f"colors    : {colors()}")
-    print(f"corpus    : {corpus_dir()}  authors={'有' if authors_dir().is_dir() else '无'}")

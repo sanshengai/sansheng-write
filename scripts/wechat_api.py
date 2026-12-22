@@ -369,6 +369,8 @@ def _tunnel():
                 yield
             finally:
                 _OPENER = None
+    except WechatError:
+        raise  # 隧道内的接口错误原样抛出，调用方要靠 step / errcode 判断草稿是否可能已建成
     except RuntimeError as exc:
         raise WechatError("SSH 白名单出口不可用；检查私有隧道配置和主机信任", step="tunnel") from exc
 

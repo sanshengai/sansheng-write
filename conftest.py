@@ -16,7 +16,6 @@ os.environ["SANSHENG_WRITE_DATA_DIR"] = _TEST_DATA
 # ⚠ 必须钉**非空实路径**：空串挡不住解析器（os env 为空会继续回落 .env）。
 os.environ["SANSHENG_WRITE_WORKS_FILE"] = str(Path(_TEST_DATA) / "works.yaml")
 os.environ["SANSHENG_WRITE_FLYWHEEL_DIR"] = _TEST_DATA
-os.environ["SANSHENG_WRITE_GOLDEN_LINES_FILE"] = str(Path(_TEST_DATA) / "golden-lines.md")
 # Jev 第二意见（_ops/jev 接入层）：测试默认关掉、台账落临时目录、不读真机 env 文件。
 # 维护者本机 shell 里有 TYPESAFE_API_KEY，不钉死的话 contracts / learn_edits / evidence /
 # distribute 的既有测试会真打网络。需要验证接入的测试用 monkeypatch 显式打开。

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""write.py -- sansheng-write v4.0 统一无状态 CLI（取代 6,000 行 pipeline.py 状态机）。
+"""write.py -- sansheng-write 统一无状态 CLI。
 
 设计理念：
   - 无状态、幂等、可随时从任意一步重跑，不维护易标脏卡死的 .state.json；
@@ -9,9 +9,9 @@
 子命令：
   new              按 4 档模式（essay/share/tutorial/news）新建文章目录与极简 article-meta.yaml
   check            防泄底与结构硬检（零文风干预）
-  images           委派 sansheng-image 出图（>=4 张走 Batch 5 折）或纯 Python 水印/压缩
+  images           委派 sansheng-image 出图，或对现有图片做水印/压缩
   bgm              按 profile music.command 生成主题曲与方向 A 封面（或 --mp3 接入）
-  podcast          notebooklm-py 无弹窗或 drama3 生成 64k 单声道播客
+  podcast          NotebookLM 或 drama3 后台生成 64k 单声道播客
   render           Markdown → 微信品牌 HTML + 一键复制预览页 preview.html
   draft            微信公众号草稿箱幂等创建 + 官方 draft/get 读回 + 首层上传件整理
   handoff          导出中立 publish-manifest.json 交给 sansheng-distribute
@@ -121,6 +121,8 @@ def cmd_new(args: argparse.Namespace) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     d = _resolve_dir_arg(args)
     pc.bind_workspace(d)
+    if args.fix:
+        _fix_punctuation(d / "定稿.md")
     res = checks.check_article_dir(d, dash_style=pc.dash_style())
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -132,6 +134,19 @@ def cmd_check(args: argparse.Namespace) -> int:
         if res["ok"]:
             print(f"✅ 防泄底与结构检查通过（{len(res['warnings'])} 条提示）")
     return 0 if res["ok"] else 2
+
+
+def _fix_punctuation(md_path: Path) -> None:
+    """只做机械标点归一（代码、引文与引号内原话由归一器和这里保护）。"""
+    import normalize_cjk_punctuation as ncp
+
+    before = md_path.read_text(encoding="utf-8")
+    after = ncp.normalize(before)
+    if pc.dash_style() == "--":
+        after = checks.replace_fullwidth_dashes(after)
+    if after != before:
+        md_path.write_text(after, encoding="utf-8")
+        print("🔧 已归一正文标点")
 
 
 def cmd_images(args: argparse.Namespace) -> int:
@@ -205,12 +220,13 @@ def cmd_render(args: argparse.Namespace) -> int:
     if args.skip_preflight:
         fmt_cmd.append("--skip-preflight")
     subprocess.run(fmt_cmd, cwd=d, check=True)
+    checks.stamp_html(d)
     return 0
 
 
 def cmd_draft(args: argparse.Namespace) -> int:
     d = _resolve_dir_arg(args)
-    res = draft_publish.publish_draft(d, dry_run=args.dry_run)
+    res = draft_publish.publish_draft(d, dry_run=args.dry_run, confirm_not_created=args.confirm_not_created)
     if not args.dry_run:
         import yaml
         meta_p = d / "article-meta.yaml"
@@ -224,6 +240,9 @@ def cmd_handoff(args: argparse.Namespace) -> int:
     d = _resolve_dir_arg(args)
     out = handoff.export_publish_manifest(d, skip_check=args.skip_check)
     print(f"✅ 已导出中立交接包：{out}")
+    if args.wechat_account:
+        spec = handoff.export_wechat_spec(d, account=args.wechat_account)
+        print(f"✅ 已导出公众号草稿交接单（交给 sansheng-distribute 的 publish.py seal 封存）：{spec}")
     return 0
 
 
@@ -349,7 +368,7 @@ def _resolve_dir_arg(args: argparse.Namespace) -> Path:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="sansheng-write v4.0 统一无状态 CLI")
+    p = argparse.ArgumentParser(description="sansheng-write 统一无状态 CLI")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     p_new = sub.add_parser("new", help="按 4 档模式新建文章目录")
@@ -363,15 +382,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_chk.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
     p_chk.add_argument("--dir", default=".", help="文章目录")
     p_chk.add_argument("--json", action="store_true")
+    p_chk.add_argument("--fix", action="store_true", help="先机械归一正文标点（含全角破折号），再检查")
     p_chk.set_defaults(func=cmd_check)
 
     p_img = sub.add_parser("images", help="委派 sansheng-image 出图或纯 Python 水印压缩")
     p_img.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
     p_img.add_argument("--dir", default=".", help="文章目录")
-    p_img.add_argument("--plan", default="", help="配图计划 JSON（>=4 张自动走 raw-batch 5 折）")
+    p_img.add_argument("--plan", default="", help="配图计划 JSON，交 sansheng-image 的 raw-batch")
     p_img.add_argument("--brand-only", "--compress", dest="brand_only", action="store_true", help="只对现有 素材/ 做格式转换、水印与压缩")
     p_img.add_argument("--no-watermark", action="store_true", help="不叠加品牌水印")
-    p_img.add_argument("--batch-threshold", type=int, default=4)
+    p_img.add_argument("--batch-threshold", type=int, default=None, help="覆盖 sansheng-image 的批量阈值")
     p_img.add_argument("--dry-run", action="store_true")
     p_img.set_defaults(func=cmd_images)
 
@@ -408,12 +428,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_drf.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
     p_drf.add_argument("--dir", default=".", help="文章目录")
     p_drf.add_argument("--dry-run", action="store_true")
+    p_drf.add_argument("--confirm-not-created", action="store_true", help="上次提交结果不明，已在后台确认草稿箱里没有这一篇")
     p_drf.set_defaults(func=cmd_draft)
 
     p_ho = sub.add_parser("handoff", help="导出中立 publish-manifest.json 给 sansheng-distribute")
     p_ho.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
     p_ho.add_argument("--dir", default=".", help="文章目录")
     p_ho.add_argument("--skip-check", action="store_true")
+    p_ho.add_argument("--wechat-account", default="", help="同时导出公众号草稿交接单（分发配置里的账号别名）")
     p_ho.set_defaults(func=cmd_handoff)
 
     p_arc = sub.add_parser("archive", help="登记作品库并刷新派生视图")
@@ -440,7 +462,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except subprocess.CalledProcessError as exc:
+        print(f"❌ 子步骤失败（退出码 {exc.returncode}）：{Path(str(exc.cmd[1] if len(exc.cmd) > 1 else exc.cmd[0])).name}", file=sys.stderr)
+        return 2
+    except (RuntimeError, ValueError, OSError) as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

@@ -116,3 +116,77 @@ def test_podcast_attach_transcodes_64k_mono_faststart_and_rejects_bad_engine(tmp
     empty_dir.mkdir()
     with pytest.raises(FileNotFoundError):
         podcast_tools.build_podcast(empty_dir, engine="drama3")
+
+
+def test_shipped_music_brief_template_parses_and_placeholders_are_rejected(tmp_path: Path) -> None:
+    import re
+
+    tpl = (SKILL_DIR / "templates" / "minimax-music-brief.template.md").read_text(encoding="utf-8")
+    raw = tmp_path / "raw.md"
+    raw.write_text(tpl, encoding="utf-8")
+    with pytest.raises(ValueError, match="占位符"):
+        bgm_tools.parse_music_brief(raw)
+
+    filled = tmp_path / "filled.md"
+    filled.write_text(re.sub(r"\{\{.*?\}\}", "夜灯", tpl, flags=re.S), encoding="utf-8")
+    parsed = bgm_tools.parse_music_brief(filled)
+    assert (parsed["title"], parsed["prompt"], parsed["lyrics"], parsed["motif"]) == ("夜灯",) * 4
+
+
+def test_nlm_engine_resumes_without_creating_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    status = {"value": "in_progress"}
+
+    def fake(cmd: list[str], timeout: float = 600):
+        verb = " ".join(cmd[1:3])
+        calls.append(verb)
+        if verb == "notebook create":
+            return {"id": "NB"}
+        if verb == "audio create":
+            return {"artifact_id": "ART"}
+        if verb == "studio status":
+            return [{"id": "ART", "status": status["value"]}]
+        if verb == "download audio":
+            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"audio")
+        return {}
+
+    monkeypatch.setattr(podcast_tools, "_json_call", fake)
+    monkeypatch.setattr(podcast_tools, "POLL_TIMEOUT", -1)
+    src = tmp_path / "article.md"
+    src.write_text("正文", encoding="utf-8")
+    out = tmp_path / "raw-source.mp3"
+    args = ("nlm", src, "标题", "主持风格", "zh", out)
+    with pytest.raises(RuntimeError, match="进度已保存"):
+        podcast_tools._generate_with_nlm(*args)
+    status["value"] = "completed"
+    assert podcast_tools._generate_with_nlm(*args)["artifact_id"] == "ART"
+    assert out.read_bytes() == b"audio"
+    assert calls.count("notebook create") == calls.count("audio create") == 1
+
+    src.write_text("改过的正文", encoding="utf-8")  # 正文变了就不能拿旧节目充数
+    podcast_tools._generate_with_nlm(*args)
+    assert calls.count("audio create") == 2
+
+
+def test_drama3_command_matches_sibling_cli_and_missing_line_is_rejected(tmp_path: Path) -> None:
+    sibling = SKILL_DIR.parent / "sandy-colab-gpu" / "scripts" / "drama3_batch.py"
+    script = sibling if sibling.is_file() else Path(__file__)
+    voices = tmp_path / "voices"
+    voices.mkdir()
+    for name in ("host_a", "host_b"):
+        (voices / f"{name}.wav").write_bytes(b"RIFF" + b"0" * 200)
+    (voices / "prompt_text").write_text("host_a|你好\nhost_b|你好\n", encoding="utf-8")
+    pod = tmp_path / "dist" / "podcast"
+    pod.mkdir(parents=True)
+    (pod / "script.json").write_text(json.dumps([{"voice": "host_a", "text": "一"}, {"voice": "host_b", "text": "二"}]), encoding="utf-8")
+    cfg = {"drama3_script": str(script), "drama3_voice_dir": str(voices)}
+    res = podcast_tools._run_drama3(tmp_path, pod / "raw-source.mp3", cfg, dry_run=True)
+    assert res["lines"] == 2
+    jobs = podcast_tools._load_script_lines(pod / "script.json")
+    with pytest.raises(RuntimeError, match="2 句"):
+        podcast_tools.concat_lines(jobs, pod, pod / "raw-source.mp3")
+    if sibling.is_file():
+        jobs_file = Path(res["command"][res["command"].index("--jobs") + 1])
+        jobs_file.write_text("".join(json.dumps(j) + "\n" for j in jobs), encoding="utf-8")
+        r = subprocess.run([*res["command"], "--dry-run"], capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stdout + r.stderr
