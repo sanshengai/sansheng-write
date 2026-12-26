@@ -21,17 +21,43 @@ from urllib.parse import unquote
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
+import article_plan as ap
 import checks
 import profile_config as pc
 import wechat_api as wx
 
 
-def _extract_body(html: str) -> str:
-    m = re.search(r'<div\s+id="output"[^>]*>([\s\S]*?)</div>\s*</body>', html, re.I)
-    if m:
-        return m.group(1).strip()
-    m_b = re.search(r"<body[^>]*>([\s\S]*?)</body>", html, re.I)
-    return m_b.group(1).strip() if m_b else html.strip()
+from preview_wrap import extract_wechat_fragment as _extract_body
+
+
+def _evidence(fragment: str):
+    """忽略布局空白及托管域名变化，保留全文与图、链接、名片的相对位置。"""
+    from html.parser import HTMLParser
+
+    class Reader(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.parts = []
+
+        def handle_starttag(self, tag, attrs):
+            values = dict(attrs)
+            if tag == "img":
+                self.parts.append(("img",))
+            elif tag in ("a", "mp-common-profile"):
+                self.parts.append((tag, values.get("href" if tag == "a" else "data-id")))
+
+        def handle_data(self, data):
+            clean = re.sub(r"\s+", "", data)
+            if clean:
+                if self.parts and isinstance(self.parts[-1], str):
+                    self.parts[-1] += clean
+                else:
+                    self.parts.append(clean)
+
+    reader = Reader()
+    reader.feed(fragment)
+    reader.close()
+    return reader.parts
 
 
 def _resolve_source_url(meta: dict[str, Any]) -> str:
@@ -50,14 +76,14 @@ def _locate_cover(article_dir: Path, meta: dict[str, Any]) -> Path:
     if custom:
         candidates.append(Path(custom) if Path(custom).is_absolute() else (article_dir / custom))
     candidates.extend([
-        article_dir / "cover.png",
-        article_dir / "cover.jpg",
         article_dir / "素材" / "cover.png",
         article_dir / "素材" / "cover.jpg",
+        article_dir / "cover.png",
+        article_dir / "cover.jpg",
     ])
     for c in candidates:
         if c.is_file():
-            return c
+            return article_dir / ap.local_path(article_dir, c)
     raise FileNotFoundError(f"找不到公众号封面图（检查 {article_dir}/素材/cover.png 或 article-meta.yaml cover）")
 
 
@@ -79,6 +105,8 @@ def _write_attempt(path: Path, record: dict[str, Any]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
+    with path.with_name("_release-history.jsonl").open("a", encoding="utf-8") as history:
+        history.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_created: bool = False) -> dict[str, Any]:
@@ -99,6 +127,11 @@ def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_creat
     meta_path = d / "article-meta.yaml"
     meta = yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {} if meta_path.is_file() else {}
 
+    plan = ap.build(d, meta)
+    ap.require_ready(plan)
+    needs_slots = any(item["inline"] for item in plan["media"])
+    if not dry_run and (needs_slots or meta.get("local_review_only")):
+        raise ValueError("仅供本地审阅或包含原位媒体，不能直投。原位媒体请使用 handoff")
     title = str(meta.get("title") or "").strip()
     if not title:
         raise ValueError("article-meta.yaml 缺少 title")
@@ -125,6 +158,8 @@ def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_creat
     if dry_run:
         return {
             "dry_run": True,
+            "local_review_only": bool(meta.get("local_review_only")),
+            "route": "handoff" if needs_slots else "draft",
             "title": title,
             "author": author,
             "digest": digest,
@@ -170,8 +205,9 @@ def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_creat
             )
         except wx.WechatError as exc:
             # 建稿之前的步骤失败，或微信明确回了错误码，都能确定没有建成；其余情况保留「提交中」。
-            if exc.step != "draft/add" or exc.errcode is not None:
-                _write_attempt(attempt_file, {**pending, "status": "failed", "error": str(exc)})
+            status = "failed" if exc.step != "draft/add" or exc.errcode is not None else "submitting"
+            _write_attempt(attempt_file, {**pending, "status": status, "error": str(exc),
+                                          "step": exc.step, "errcode": exc.errcode})
             raise
         except FileNotFoundError as exc:  # 本地素材缺失，请求还没发出
             _write_attempt(attempt_file, {**pending, "status": "failed", "error": str(exc)})
@@ -185,21 +221,31 @@ def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_creat
         })
 
     # 3. 官方 draft/get 读回核验
-    readback = wx.get_draft(media_id=media_id, app_id=app_id, secret=app_secret)
-    items = readback.get("news_item") or []
-    if not items:
-        raise RuntimeError(f"官方 draft/get 读回为空（media_id={media_id}）")
-    rb_title = str(items[0].get("title") or "")
-    rb_content = str(items[0].get("content") or "")
-    if rb_title != title:
-        raise RuntimeError(f"官方读回标题不一致：期望 {title!r}，读回 {rb_title!r}")
-    if "data-local-path" in rb_content:
-        raise RuntimeError("官方读回正文仍残留 data-local-path，图片替换未完成")
-    want_imgs, got_imgs = len(wx._IMG.findall(body_html)), len(re.findall(r"<img\b", rb_content, re.I))
-    if got_imgs < want_imgs:
-        raise RuntimeError(f"官方读回缺图：排版稿 {want_imgs} 张，草稿 {got_imgs} 张")
+    try:
+        readback = wx.get_draft(media_id=media_id, app_id=app_id, secret=app_secret)
+        items = readback.get("news_item") or []
+        if not items:
+            raise RuntimeError(f"官方 draft/get 读回为空（media_id={media_id}）")
+        rb_title = str(items[0].get("title") or "")
+        rb_content = str(items[0].get("content") or "")
+        if rb_title != title:
+            raise RuntimeError(f"官方读回标题不一致：期望 {title!r}，读回 {rb_title!r}")
+        if "data-local-path" in rb_content:
+            raise RuntimeError("官方读回正文仍残留 data-local-path，图片替换未完成")
+        want_imgs, got_imgs = len(wx._IMG.findall(body_html)), len(re.findall(r"<img\b", rb_content, re.I))
+        if got_imgs < want_imgs:
+            raise RuntimeError(f"官方读回缺图：排版稿 {want_imgs} 张，草稿 {got_imgs} 张")
+
+        if _evidence(body_html) != _evidence(rb_content):
+            raise RuntimeError("官方读回正文、图文顺序、链接或名片不一致，保留已建草稿待核")
+
+    except (RuntimeError, OSError, ValueError) as exc:
+        _write_attempt(attempt_file, {**json.loads(attempt_file.read_text(encoding="utf-8")),
+                                      "readback": "pending", "step": "draft/get", "error": str(exc)})
+        raise
 
     receipt = {
+        "pending_native_media": [slot["id"] for slot in plan["media"]],
         "media_id": media_id,
         "title": rb_title,
         "content_sha256": content_sha,
@@ -211,4 +257,8 @@ def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_creat
     (d / "过程记录" / "_draft-receipt.json").write_text(
         json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+    verified = json.loads(attempt_file.read_text(encoding="utf-8"))
+    verified.pop("error", None)
+    verified.pop("step", None)
+    _write_attempt(attempt_file, {**verified, "readback": "verified", "verified_at": receipt["verified_at"]})
     return receipt

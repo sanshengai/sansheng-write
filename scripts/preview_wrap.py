@@ -26,7 +26,7 @@ def extract_wechat_fragment(raw_html: str) -> str:
     return raw_html.strip()
 
 
-def build_preview_html(src_html: Path, title: str = "", out_path: Path | None = None) -> Path:
+def build_preview_html(src_html: Path, title: str = "", out_path: Path | None = None, *, plan=None) -> Path:
     if not src_html.is_file():
         raise FileNotFoundError(f"找不到排版 HTML：{src_html}")
     raw = src_html.read_text(encoding="utf-8")
@@ -35,6 +35,24 @@ def build_preview_html(src_html: Path, title: str = "", out_path: Path | None = 
         m = re.search(r"<title>([^<]+)</title>", raw, re.I)
         title = m.group(1).strip() if m else src_html.parent.name
     tpl = TEMPLATE_PATH.read_text(encoding="utf-8")
+    if plan is None and (src_html.parent / "定稿.md").is_file():
+        import article_plan, checks
+        plan = article_plan.build(src_html.parent, checks._load_meta(src_html.parent))
+    if plan and plan["media"]:
+        import article_plan, audio_cards
+        tpl = re.sub(r'<button [^>]*onclick="copyForWechat\(\)"[^>]*>.*?</button>',
+                     '<span>本地试听与预览 · 交接后核对平台原生媒体</span>', tpl)
+        for slot in plan["media"]:
+            key, tag = slot["id"], slot["kind"]
+            source = _html.escape(slot["path"])
+            cover = _html.escape(slot["cover"])
+            anchor = article_plan.marker(key) if slot["inline"] else audio_cards.CARD_COPY[key]["placeholder"]
+            if not source or not (src_html.parent / slot["path"]).is_file():
+                continue
+            poster = f' poster="{cover}"' if cover and tag == "video" else ""
+            image = f'<img src="{cover}" alt="音频封面" style="max-width:100%">' if cover and tag == "audio" else ""
+            player = f'<{tag} data-slot="{key}" controls preload="metadata" style="width:100%" src="{source}"{poster}></{tag}>'
+            fragment = fragment.replace(anchor, image + player, 1)
     rendered = tpl.replace("{{TITLE}}", _html.escape(title, quote=True)).replace("<!--WECHAT_CONTENT-->", fragment)
     target = out_path or (src_html.parent / "preview.html")
     target.write_text(rendered, encoding="utf-8")
@@ -48,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--title", default="", help="预览页标题")
     args = ap.parse_args(argv)
     out = build_preview_html(Path(args.html_file), title=args.title, out_path=Path(args.out) if args.out else None)
-    print(f"✅ 已生成一键复制预览页：{out}")
+    print(f"✅ 已生成本地预览页：{out}")
     return 0
 
 

@@ -144,7 +144,7 @@ def test_footer_works_with_few_or_no_past_articles(tmp_path: Path) -> None:
     empty, picked = rec.generate_recommend_html([])
     assert picked == [] and "推荐阅读" not in empty and "mp-common-profile" in empty
     assert [a["title"] for a in rec.generate_recommend_html([art(1), art(2)])[1]] == ["第1篇", "第2篇"]
-    assert [a["title"] for a in rec.generate_recommend_html([art(n) for n in range(1, 7)])[1]] == ["第1篇", "第3篇", "第5篇"]
+    assert [a["title"] for a in rec.generate_recommend_html([art(n) for n in range(1, 7)])[1]] == ["第1篇", "第2篇", "第3篇"]
 
 
 def test_partially_filled_lead_keeps_accent_bar_without_empty_text(tmp_path: Path) -> None:

@@ -63,6 +63,7 @@ def dispatch_image_plan(
     *,
     article_dir: Path,
     batch_threshold: int | None = None,
+    directions: dict | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """把图片计划委派给 sansheng-image；batch_threshold 仅在显式指定时覆盖它的配置。"""
@@ -84,10 +85,16 @@ def dispatch_image_plan(
             raise ValueError(f"第 {i} 项配图任务缺少 prompt")
         out_raw = str(job.get("out") or f"素材/fig-{i:02d}.png")
         out_path = Path(out_raw) if Path(out_raw).is_absolute() else (article_dir / out_raw)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
+        if not dry_run:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+        role = job.get("role") or job.get("id")
+        note = (directions or {}).get(role)
+        prompt = str(job["prompt"]).strip()
+        if note and job.get("use_direction", True):
+            prompt += "\n" + str(note)
         entry = {
             "id": str(job.get("id") or f"fig-{i:02d}"),
-            "prompt": str(job["prompt"]).strip(),
+            "prompt": prompt,
             "aspect": str(job.get("aspect") or "16:9"),
             "out": str(out_path.resolve()),
         }

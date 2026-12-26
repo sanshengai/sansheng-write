@@ -24,70 +24,51 @@ from urllib.parse import unquote
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
+import article_plan as ap
 import audio_cards
 import checks
 import draft_publish
 import profile_config as pc
 
 
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+_sha256 = ap.sha256
 
 
 def _safe_name(text: str) -> str:
     return re.sub(r'[\\/:*?"<>|]+', "-", text).strip(" .") or "article"
 
 
-def stage_shallow_assets(article_dir: Path, meta: dict[str, Any]) -> dict[str, str]:
-    """把人工上传微信所需的封面与音频镜像到文章目录第一层（不另建平行目录）。"""
+def stage_shallow_assets(article_dir, meta, plan=None):
+    """首层人工上传件只作镜像，媒体源和正文锚点保持不变。"""
     d = Path(article_dir).resolve()
-    staged: dict[str, str] = {}
+    plan = plan or ap.build(d, meta)
+    staged = {}
 
-    # 1. 公众号封面 -> cover.png / cover.jpg
-    for cand in (d / "素材" / "cover.png", d / "素材" / "cover.jpg"):
-        if cand.is_file():
-            dst = d / cand.name
-            if not dst.exists() or _sha256(dst) != _sha256(cand):
-                shutil.copy2(cand, dst)
-            staged["cover"] = dst.name
-            break
-    if "cover" not in staged:
-        for cand in (d / "cover.png", d / "cover.jpg"):
-            if cand.is_file():
-                staged["cover"] = cand.name
-                break
+    def stage(key, ref, name=None):
+        if not ref:
+            return
+        src = (d / ap.local_path(d, ref))
+        if not src.is_file():
+            raise FileNotFoundError(f"缺少上传件：{src}")
+        dst = d / (name or src.name)
+        if dst.is_symlink():
+            raise ValueError(f"上传件目标不能是符号链接：{dst.name}")
+        if dst != src and (not dst.exists() or _sha256(dst) != _sha256(src)):
+            if dst.exists():
+                raise ValueError(f"首层已有其他同名文件，请核对：{dst.name}")
+            shutil.copy2(src, dst)
+        staged[key] = dst.name
 
-    # 2. 主题曲与封面（已在第一层时直接登记）
-    m_file = d / "_music-manifest.json"
-    if m_file.is_file():
-        try:
-            m = json.loads(m_file.read_text(encoding="utf-8"))
-            af = str(m.get("audio_file") or "")
-            if af and (d / af).is_file():
-                staged["bgm_audio"] = af
-            cf = str(m.get("cover_file") or "音乐封面.png")
-            if cf and (d / cf).is_file():
-                staged["bgm_cover"] = cf
-        except Exception:
-            pass
-    if "bgm_cover" not in staged and (d / "音乐封面.png").is_file():
-        staged["bgm_cover"] = "音乐封面.png"
-
-    # 3. 播客 -> 第一层 `播客 | {title}.mp3` + 播客封面.png
-    pod_src = d / "dist" / "podcast" / "audio.mp3"
-    if pod_src.is_file():
+    if plan["cover"] and "cover" not in plan["disabled"]:
+        stage("cover", plan["cover"])
+    for item in plan["media"]:
+        role, ref = item["role"], item["path"]
+        if item["kind"] != "audio" or role not in audio_cards.ROLE_ORDER:
+            continue
+        key = "bgm" if role == "theme" else role
         title = _safe_name(str(meta.get("title") or d.name))
-        dst = d / f"播客 | {title}.mp3"
-        if not dst.exists() or _sha256(dst) != _sha256(pod_src):
-            shutil.copy2(pod_src, dst)
-        staged["podcast_audio"] = dst.name
-    if (d / "播客封面.png").is_file():
-        staged["podcast_cover"] = "播客封面.png"
-
+        stage(key+"_audio", ref, f"播客 | {title}{Path(ref).suffix}" if role == "podcast" else None)
+        stage(key+"_cover", item["cover"])
     return staged
 
 
@@ -105,7 +86,9 @@ def export_publish_manifest(article_dir: Path, *, skip_check: bool = False) -> P
 
     meta_path = d / "article-meta.yaml"
     meta = yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {} if meta_path.is_file() else {}
-    staged = stage_shallow_assets(d, meta)
+    plan = ap.build(d, meta)
+    ap.require_ready(plan)
+    staged = stage_shallow_assets(d, meta, plan)
 
     md_path = d / "定稿.md"
     html_path = d / "定稿.html"
@@ -113,14 +96,10 @@ def export_publish_manifest(article_dir: Path, *, skip_check: bool = False) -> P
     dist_cfg = pc.distribute_config()
 
     body_images: list[dict[str, Any]] = []
-    if md_path.is_file():
-        for m in re.finditer(r"!\[([^\]]*)\]\(([^)\s]+)", md_path.read_text(encoding="utf-8")):
-            rel = m.group(2).strip()
-            if rel.startswith(("http://", "https://", "data:")):
-                continue
-            p = (d / rel).resolve()
-            if p.is_file():
-                body_images.append({"alt": m.group(1), "path": rel, "sha256": _sha256(p)})
+    for item in plan["images"]:
+        ref = item["path"]
+        if not ref.startswith(("http://", "https://", "data:")):
+            body_images.append({**item, "sha256": _sha256(d / ap.local_path(d, ref))})
 
     manifest = {
         "schema_version": 4,
@@ -145,7 +124,8 @@ def export_publish_manifest(article_dir: Path, *, skip_check: bool = False) -> P
         },
         "media": {
             **staged,
-            "body_images": body_images,
+            "body_images": body_images, "tail": plan["tail"],
+            "slots": plan["media"],
         },
         "social_hints": {
             "delegated_to": str(dist_cfg.get("delegated_to") or "sansheng-distribute"),
@@ -159,7 +139,7 @@ def export_publish_manifest(article_dir: Path, *, skip_check: bool = False) -> P
     return out_path
 
 
-def export_wechat_spec(article_dir: Path, *, account: str) -> Path:
+def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False) -> Path:
     """导出公众号草稿的「交接合同 v1」规格；音频占位换成分发端认得的媒体标记。"""
     import yaml
 
@@ -181,34 +161,48 @@ def export_wechat_spec(article_dir: Path, *, account: str) -> Path:
     title = str(meta.get("title") or "").strip()
     if not title:
         raise ValueError("article-meta.yaml 缺少 title")
-    staged = stage_shallow_assets(d, meta)
+    plan = ap.build(d, meta)
+    ap.require_ready(plan)
+    permitted = {Path(row["cover"]).resolve() for row in plan["recommendations"] if row["cover"]}
     body = draft_publish._extract_body(src.read_text(encoding="utf-8"))
     assets: dict[str, dict[str, Any]] = {}
     slots: list[dict[str, str]] = []
 
     def add_asset(ident: str, path: Path, kind: str) -> str:
+        path = path.resolve()
         if not path.is_file() or not path.is_relative_to(d):
             raise FileNotFoundError(f"交接素材缺失或不在文章目录内：{path}")
-        assets[ident] = {"id": ident, "path": path.relative_to(d).as_posix(), "kind": kind}
+        if ident in assets and assets[ident]["path"] != path.relative_to(d).as_posix():
+            raise ValueError(f"交接素材标识冲突：{ident}")
+        assets[ident] = {"id": ident, "path": path.relative_to(d).as_posix(), "kind": kind,
+                         "sha256": _sha256(path)}
         return ident
 
-    for role, key in (("theme", "bgm_audio"), ("podcast", "podcast_audio")):
-        placeholder = audio_cards.CARD_COPY[role]["placeholder"]
-        if placeholder not in body:
-            continue
-        if key not in staged:
-            raise FileNotFoundError(f"正文有{audio_cards.CARD_COPY[role]['title']}卡片，但找不到对应音频")
-        add_asset(role, d / staged[key], "audio")
-        body = body.replace(placeholder, f"【发布媒体:{role}】", 1)
-        slots.append({"id": role, "document_id": "article", "asset_id": role, "role": role})
+    for item in plan["media"]:
+        key = item["id"]
+        if not item["inline"]:
+            placeholder = audio_cards.CARD_COPY[key]["placeholder"]
+            if body.count(placeholder) != 1:
+                raise ValueError(f"缺少或重复音频卡：{key}")
+            body = body.replace(placeholder, ap.marker(key), 1)
+        asset = add_asset("media-" + hashlib.sha256(key.encode()).hexdigest()[:16], d/item["path"], item["kind"])
+        slot = {"id": key, "document_id": "article", "asset_id": asset, "role": item["role"]}
+        if item["cover"]:
+            slot["cover_asset_id"] = add_asset("poster-" + asset[6:], d/item["cover"], "image")
+        if item["title"]:
+            slot["title"] = item["title"]
+        slots.append(slot)
+    ap.audit(body, plan, (d / "定稿.md").read_text(encoding="utf-8"))
 
     out_dir = d / "过程记录" / "publish"
     deps = out_dir / "images"
+    if not deps.resolve().is_relative_to(d):
+        raise ValueError("交接目录越界")
 
     def rewrite(m: re.Match[str]) -> str:
         tag = m.group(0)
-        local = re.search(r'\sdata-local-path="([^"]*)"', tag)
-        src_ref = re.search(r'\bsrc="([^"]*)"', tag)
+        local = re.search(r"""\sdata-local-path=["']([^"']*)["']""", tag, re.I)
+        src_ref = re.search(r"""\bsrc=["']([^"']*)["']""", tag, re.I)
         if not src_ref:
             return tag
         ref = html_lib.unescape(src_ref.group(1))
@@ -218,21 +212,28 @@ def export_wechat_spec(article_dir: Path, *, account: str) -> Path:
         path = (Path(ref) if Path(ref).is_absolute() else d / ref).resolve()
         if not path.is_file():
             raise FileNotFoundError(f"正文图不存在：{path}")
+        if not path.is_relative_to(d) and path not in permitted:
+            raise ValueError("禁止携带文章目录外的非推荐图")
         digest = _sha256(path)
         if not path.is_relative_to(d):  # 推荐阅读引用其他文章的封面：复制一份随包走
-            deps.mkdir(parents=True, exist_ok=True)
-            path = Path(shutil.copy2(path, deps / f"{digest[:16]}{path.suffix.lower()}"))
-        add_asset(f"image-{digest[:12]}", path, "image")
+            dest = deps / f"{digest[:16]}{path.suffix.lower()}"
+            if dest.is_symlink():
+                raise ValueError("禁止写入链接")
+            if not verify:
+                deps.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, dest)
+            if not dest.exists() or _sha256(dest) != digest:
+                raise ValueError("推荐图副本缺失或不一致")
+            path = dest
+        add_asset("image-" + hashlib.sha256(str(path).encode()).hexdigest()[:16], path, "image")
         rel = html_lib.escape(Path(os.path.relpath(path, out_dir)).as_posix(), quote=True)
-        tag = re.sub(r'\sdata-local-path="[^"]*"', "", tag)
-        return re.sub(r'\bsrc="[^"]*"', lambda _: f'src="{rel}"', tag, count=1)
+        tag = re.sub(r"""\sdata-local-path=["'][^"']*["']""", "", tag, flags=re.I)
+        return re.sub(r"""\bsrc=["'][^"']*["']""", lambda _: f'src="{rel}"', tag, count=1, flags=re.I)
 
     body = re.sub(r"<img\b[^>]*>", rewrite, body, flags=re.I)
     add_asset("cover", draft_publish._locate_cover(d, meta), "image")
 
-    out_dir.mkdir(parents=True, exist_ok=True)
     article = out_dir / "article.html"
-    article.write_text(body + "\n", encoding="utf-8")
     target = {
         "id": "wechat-draft", "platform": "wechat", "account": account, "content_type": "article",
         "endpoint": "draft", "document_id": "article", "title": title, "cover_asset_id": "cover",
@@ -246,13 +247,14 @@ def export_wechat_spec(article_dir: Path, *, account: str) -> Path:
         if value:
             target[key] = value
     spec = {
-        "schema_version": 1,
+        "schema_version": 1, "local_review_only": bool(meta.get("local_review_only")),
+        "meta_sha256": _sha256(d / "article-meta.yaml"),
         "job_id": "article-" + hashlib.sha256(d.name.encode("utf-8")).hexdigest()[:12],
         "producer": "sansheng-write",
         "content_status": "final",
         "source_root": str(d),
         "documents": [
-            {"id": "source-md", "path": "定稿.md", "format": "markdown"},
+            {"id": "source-md", "path": "定稿.md", "format": "markdown", "sha256": _sha256(d/"定稿.md")},
             {"id": "article", "path": article.relative_to(d).as_posix(), "format": "html",
              "asset_ids": sorted(assets), "source_document_ids": ["source-md"]},
         ],
@@ -261,5 +263,13 @@ def export_wechat_spec(article_dir: Path, *, account: str) -> Path:
         "targets": [target],
     }
     spec_path = out_dir / "wechat-spec.json"
+    if verify:
+        if article.read_text(encoding="utf-8") != body + "\n":
+            raise ValueError("交接正文与源稿排版不一致")
+        if json.loads(spec_path.read_text(encoding="utf-8")) != spec:
+            raise ValueError("交接单与源稿或素材不一致")
+        return spec_path
+    out_dir.mkdir(parents=True, exist_ok=True)
+    article.write_text(body + "\n", encoding="utf-8")
     spec_path.write_text(json.dumps(spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return spec_path

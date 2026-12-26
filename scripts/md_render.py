@@ -503,7 +503,7 @@ def convert(markdown: str, *, primary: str = DEFAULT_PRIMARY, keep_title: bool =
     content = renderer.render(md.parse(src))
     content = first_child_margin(content)
     if not keep_title:
-        content = re.sub(r"<h[12][^>]*>.*?</h[12]>", "", content, count=1, flags=re.S)
+        content = re.sub(r"^\s*<h1\b[^>]*>.*?</h1>", "", content, count=1, flags=re.S)
     s = styles(primary)
     section = f'<section class="container" style="{s["container"]}">{content}</section>'
     head = ["<!doctype html>", "<html>", "<head>", '  <meta charset="utf-8">',
@@ -534,7 +534,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("markdown")
     ap.add_argument("--color", default=DEFAULT_PRIMARY, help="主题色，如 '#2F6F8F'")
-    ap.add_argument("--keep-title", action="store_true", help="保留正文里第一个 H1/H2（写作流水线默认保留）")
+    ap.add_argument("--keep-title", action="store_true", help="保留正文里开头的 H1")
     ap.add_argument("-o", "--output")
     ap.add_argument("--theme", default="default", help="只支持 default，保留参数是为了与旧命令兼容")
     a = ap.parse_args()

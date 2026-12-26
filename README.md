@@ -1,6 +1,6 @@
 # sansheng-write · 强模型时代的中文长文写作与出版引擎
 
-> **把「写得像你自己」还给大模型与真实语料，把「绝不出错的排版、音视频、草稿回读与归档」交给确定性 Python 工具。**
+> **保留你的写作习惯，让同一份稿件贯穿排版、媒体预览、分发与核验。**
 
 **中文** | [English](./README_EN.md)
 
@@ -35,7 +35,7 @@
 
 ```
 真实素材 → 写稿 → 通读与核实 → check 查事故
-   → 配图、主题曲、播客（都可选）→ render 排版与预览
+   → plan 查看已有材料 → 按需配图、主题曲、播客、视频→ render 排版与预览
    → draft 建公众号草稿并读回（或 handoff 交给分发 Skill，二选一）
    → 你在公众号后台正式发表 → finalize 登记作品库、同步网站
 ```
@@ -58,7 +58,7 @@
 | 主题曲 / 播客音频卡 | 微信原生占位卡，统一文末顺序 |
 | 继续往下读 / 信息来源 / 关注卡 | 按作品库自动匹配相关旧文，文末转化闭环 |
 
-运行 `python3 scripts/write.py render <文章目录>` 后，除了生成微信专用 `定稿.html`，还会同时输出 `preview.html` -- 浏览器打开可直接预览并点击「复制到公众号」按钮粘贴到微信后台。
+运行 `python3 scripts/write.py render <文章目录>` 后，除了生成微信专用 `定稿.html`，还会同时输出 `preview.html` -- 纯图文可直接复制。多媒体文章在原处预览播放器，按[制作说明](references/production.md)标注每条音视频，按[交接说明](references/publish.md)导出并核对。
 
 ---
 
@@ -103,6 +103,7 @@ $EDITOR ~/my-write-profile/brand.yaml
 
 ```bash
 python3 scripts/write.py new "文章标题" --mode essay            # 新建文章目录
+python3 scripts/write.py plan --dir <文章目录>                 # 查看材料、个人偏好和缺项
 python3 scripts/write.py check --fix --dir <文章目录>           # 归一标点并查出版事故
 python3 scripts/write.py images --compress --dir <文章目录>     # 转格式、水印、压缩（--plan 可出图）
 python3 scripts/write.py bgm --dir <文章目录>                   # 主题曲与封面

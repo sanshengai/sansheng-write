@@ -6,7 +6,7 @@ category: "OBS"                # AIT | TUT | OBS | ROB | KID | ESS
 outward_category: "insight"    # tutorial | news | picks | share | insight | essay | industry
 tags: []
 
-# Lead banner card (optional; empty skips banner)
+# Lead banner card (文案由作者定，空值沿用本篇偏好)
 lead:
   line1: ""
   line2: ""
@@ -19,6 +19,6 @@ part_subtitles: []
 # Optional media / publishing overrides
 cover: "素材/cover.png"
 source_url: ""                 # default uses brand.yaml publish.source_url_default
-music_enabled: false           # true by default for essay mode
-podcast_enabled: false
+components: {}                 # 继承作者偏好。单项可填 auto / prefer / true / false
+media: {}                      # 键与正文的【发布媒体:标识】对应
 podcast_cdn_url: ""

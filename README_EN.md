@@ -39,6 +39,7 @@ One CLI, every step can be rerun on its own:
 ```bash
 python3 scripts/write.py new "Article Title" --mode essay
 python3 scripts/write.py check --dir <article_dir>
+python3 scripts/write.py plan --dir <article_dir>
 python3 scripts/write.py images --compress --dir <article_dir>
 python3 scripts/write.py bgm --dir <article_dir>
 python3 scripts/write.py podcast --dir <article_dir>
@@ -48,6 +49,8 @@ python3 scripts/write.py handoff --dir <article_dir>
 python3 scripts/write.py archive --dir <article_dir>
 python3 scripts/write.py finalize <published_url> --dir <article_dir>
 ```
+
+Place audio and video markers in the source. Preview the local players, then use `handoff` and `verify` with the same account alias for native media. Local checks leave platform verification pending.
 
 Create the WeChat draft with either `draft` or `handoff --wechat-account <alias>` (for `sansheng-distribute`), not both.
 

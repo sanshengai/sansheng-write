@@ -1,6 +1,28 @@
 # 配图与排版
 
-正文定下来再做这一步，否则改一段就要重来。
+## 先找已有素材
+
+```bash
+W="$SKILL/scripts/write.py"
+python3 "$W" plan --dir "$D"
+```
+
+D 是本篇目录。plan 只读源稿、作者配置、作品库和本地素材，不调用生成服务。按返回的 missing 补齐已决定要用却缺失的内容。review 留给创作者判断，candidates 只供选择，disabled 记录本篇关闭项。素材未定也能预览，未完成的明确要求不能交接。
+
+作者的 brand.yaml 可设 production.defaults 和 production.modes.share 等模式偏好。essay 侧重观察，share 看实际使用，tutorial 看步骤，news 讲时效。visual.stylebook、visual.brief 管画风，本稿 visual 可覆盖。先看这篇需要什么，再决定标题层级、光线、画面重心和构图。封面看小图辨识度和原图层次，文内海报选具体场景，歌封和视频海报另定用途。
+
+article-meta.yaml 的 components 按项覆盖。空值沿用偏好，auto 按已有材料，prefer 缺时交给作者判断，true 明确要有，false 关闭。components 整体设 false 就只排已有正文。旧稿 music_enabled、podcast_enabled 继续生效，单篇 components 优先。关闭自动制作不会删除已经写入正文的图文，已关闭的媒体仍有位置时先解决冲突。
+
+| 意图 | 字段或材料 |
+|---|---|
+| 封面与开场 | cover 指向上传封面。lead 填开场、副题和标签，hero 优先取 lead.image 或素材里的 hero 图 |
+| 层级 | H2 排为章节、H3 排为分项。subtitles 控制副题，按章填写 part_subtitles，空项可用章题自带的分隔符 |
+| 插图、说明和收尾 | images、captions 按正文判断，替代文字和图旁说明分别写。tail 可填路径或带 path、alt、caption 的映射，也能取同名 tail 图。原文已有的尾图就留原位 |
+| 听读 | theme、song_cover、podcast 分开选。沿用原音乐清单与 dist/podcast/audio.mp3，或按下方声明 |
+| 视频 | video 和 mv 按需选用。已有文件直接定位，未制作时把意图、位置及前后文交给 sansheng-video。新片按它的 brief.md、check_brief.py 和成片验收流程，取回成片与海报后再跑 plan |
+| 文末 | recommend 按作品库发表日期和序号取最近三条有效正式链接，排除本篇、重复和已知异号。production.covers 可按链接指定作者目录内的图。local_recommend 可逐项指定 title、url、cover。card 取账号配置 |
+
+需要给音视频指定位置时，见[正文定位和同名素材示例](media.md)。
 
 ## 配图
 
@@ -22,11 +44,13 @@
   ]
   ```
 
+  作者在 visual.directions 下按 role（省略时取 id）配置封面、海报、尾图等方向。只把对应方向附在提示词里。本篇同名设置优先，单个任务设 use_direction 为 false 保持原提示词。
+
   先加 `--dry-run` 可看到将要执行的命令。用哪家服务、是否批量、额度用完怎么办，都由 `sansheng-image` 的配置决定。
 
 - **宿主自带生图工具**：简单插图可直接用，存进 `素材/`。
 
-图片齐了以后统一处理一次：
+只在确需转格式、水印或处理图片时执行。已经验收的图直接使用。
 
 ```bash
 python3 "$SKILL/scripts/write.py" images --compress --dir <文章目录>
@@ -40,7 +64,7 @@ python3 "$SKILL/scripts/write.py" images --compress --dir <文章目录>
 python3 "$SKILL/scripts/write.py" render --dir <文章目录>
 ```
 
-得到 `定稿.html`（交草稿用）和 `preview.html`（浏览器打开，带一键复制按钮）。看一遍预览再交付，重点看手机宽度下的表格、图片和卡片。
+得到 `定稿.html`（交草稿用）和 `preview.html`（图文可复制，音视频在原位用本地播放器预览）。看一遍预览再交付，重点看手机宽度下的表格、图片和卡片。
 
 ### 可用组件
 
@@ -64,6 +88,6 @@ python3 "$SKILL/scripts/write.py" render --dir <文章目录>
 <!-- compare: 旧做法|手动复制 || 新做法|一键完成 -->
 ```
 
-推荐阅读和关注卡由脚本根据作品库生成。
+核对开头、分节、图与图注、每一处媒体前后文及收尾。媒体预览只代表本地文件，交付走[分发交接](publish.md)。
 
 改品牌配色和圆角见 [design-tokens.md](design-tokens.md)。

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 生成推荐文章 HTML 模块
-默认从 profile_config.works_file() 解析出的作品库 SSOT 取已发布、按「一三五篇」规则（第 1、3、5 篇，跳过第 2、4 篇）、仅推有封面、缺封面顺延就近不重复，挑 3 篇生成纯封面推荐卡片 HTML。
+从作品库按实际发表顺序选择最近三篇，图缺失时仍保留文章链接。
 （articles.md 解析器 parse_articles_from_markdown 仅留作新旧一致性校验，不再是主数据源。）
 
 使用方式:
@@ -15,6 +15,8 @@
 """
 
 import argparse
+from html import escape, unescape
+from urllib.parse import urlsplit
 import os
 import sys
 import re
@@ -115,82 +117,65 @@ def parse_articles_from_markdown():
 
 
 def articles_from_works(works):
-    """把作品记录转换为推荐卡输入；纯函数，不读写共享文件。"""
-    pub = [w for w in works if w.get("status") == "published" and w.get("wechat_url")]
-    pub.sort(key=lambda w: w.get("date", ""), reverse=True)
-    articles = []
-    for w in pub:
-        cover_abs = resolve_cover(w.get("cover") or "")
-        articles.append({
-            "title": w.get("title", ""),
-            "date": w.get("date", ""),
-            "cover": cover_abs,
-            "digest": w.get("digest", ""),
-            "link": w.get("wechat_url", ""),
-        })
-    return articles
+    """只采用正式记录。旧单账号作品库没有账号字段。"""
+    account = pc.identity().get("biz_id")
+    covers = pc.brand().get("production", {}).get("covers") or {}
+    rows = []
+    for work in works:
+        link = work.get("wechat_url") or ""
+        if work.get("status") != "published" or not link or work.get("merged_into"):
+            continue
+        if account and work.get("biz_id") and account != work["biz_id"]:
+            continue
+        cover = resolve_cover(work.get("cover") or "")
+        if link in covers and (pc.profile_dir() / covers[link]).is_file():
+            cover = str(pc.profile_dir() / covers[link])
+        rows.append(dict(title=work.get("title", ""), link=link, cover=cover,
+                         date=str(work.get("published_at") or work.get("date") or ""),
+                         seq=work.get("seq") or 0, digest=work.get("digest", "")))
+    return sorted(rows, key=lambda a: (a["date"], a["seq"]), reverse=True)
 
 
 def parse_articles_from_works():
-    """从当前作品库提取已发布文章信息。
-
-    顺序：按发布日期倒序（最新在前），与导读栏「一三五篇」选篇规则一致。
-    cover 还原成绝对路径（与旧 articles.md 里的绝对封面路径等价），便于卡片做存在性校验。
-    """
     return articles_from_works(load_works())
 
 
-def _has_cover(article):
-    """封面可用：非空，且为 http 链接或本地文件存在。"""
-    cover = article.get("cover") or ""
-    if not cover:
-        return False
-    if cover.startswith("http"):
-        return True
-    return Path(cover).exists()
-
-
-def sanitize_digest(digest):
-    """清理摘要文本"""
-    # 移除 markdown 格式
-    digest = digest.replace("**", "").replace("`", "")
-    # 限制长度
-    if len(digest) > 50:
-        digest = digest[:50] + "..."
-    return digest
+def select_recent(articles=None, *, exclude="", manual=False):
+    if articles is None:
+        articles = parse_articles_from_works()
+    prefixes = tuple(pc.brand().get("writing", {}).get("daily_title_prefixes") or [])
+    seen, result = {exclude}, []
+    for article in articles:
+        url = article.get("link") or ""
+        title = (article.get("title") or "").strip()
+        parsed = urlsplit(url)
+        if not title or parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            if manual:
+                raise ValueError("推荐需要标题和有效的文章链接")
+            continue
+        if not manual and (parsed.hostname != "mp.weixin.qq.com" or
+                           not (re.fullmatch(r"/s/[\w-]+", parsed.path) or (parsed.path == "/s" and "__biz=" in parsed.query)) or title.startswith(prefixes)):
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        result.append(article)
+        if not manual and len(result) == 3:
+            break
+    return result
 
 
 def generate_single_card_html(article, index):
-    """生成单篇推荐卡片的 HTML（纯封面长条：整卡 = 一张全宽封面图，可点击跳转，无右侧文字）"""
-    title = article["title"]
-    link = article["link"]
-    cover = article["cover"]
-    # 兼容处理无封面的老文章以及路径不存在的情况：降级用你 profile 里的头像作占位。
-    # 没配头像就不渲染这张卡（宁可少一张，也不挂一张破图）。
-    fallback_cover = (pc.identity().get("headimg") or "").strip()
-
-    if not cover:
-        cover = fallback_cover
-    if not cover:
-        return ""
-    
-    # 验证本地图片是否存在
-    if not cover.startswith("http"):
-        local_path = Path(cover)
-        if not local_path.exists():
-            print(f"⚠️ 图片丢失，降级使用默认图: {cover}")
-            cover = fallback_cover
-
-    # 纯封面版不再渲染摘要文字（digest 字段保留在数据层，卡片不用）
-    # 如果是网络 URL，直接使用；否则认为是本地路径，同时生成 data-local-path
-    if cover.startswith("http"):
-        cover_src = cover
-        cover_local_attr = ""
+    title = escape(article["title"])
+    link = escape(article["link"])
+    cover = article.get("cover") or ""
+    if cover.startswith(("https://", "http://")):
+        cover_src, cover_local_attr = escape(cover), ""
+    elif cover and Path(cover).is_file():
+        cover_src = escape(cover)
+        cover_local_attr = f' data-local-path="{cover_src}"'
     else:
-        cover_src = cover
-        # 规范化为正斜杠路径
-        cover_local = cover.replace("\\", "/")
-        cover_local_attr = f' data-local-path="{cover_local}"'
+        return f'  <section style="margin: 0 0 12px;"><a href="{link}">{title}</a></section>'
 
     # 纯封面图版（2026-05-30）：取消右侧文字，整卡 = 一张全宽封面长条（可点击跳转）。
     # 微信兼容性规则：
@@ -203,33 +188,8 @@ def generate_single_card_html(article, index):
     return html
 
 
-def generate_recommend_html(articles=None):
-    """生成完整的推荐阅读 HTML。articles 不传则默认读 works_file() 解析出的作品库。"""
-    if articles is None:
-        articles = parse_articles_from_works()
-
-    # 寻找包含有效链接的文章
-    valid_articles = [a for a in articles if a["link"] and a["link"] != "暂无" and not a["link"].startswith("#")]
-
-    # 跳过日更类文章（日报 / 晨报会淹没推荐池）。
-    # 判据：标题以 profile 里配置的任一前缀开头。默认空列表 = 不过滤。
-    #   profile/brand.yaml → writing.daily_title_prefixes: ["早报【", "日报【"]
-    _prefixes = pc.brand().get("writing", {}).get("daily_title_prefixes") or []
-
-    def _is_daily(article):
-        title = (article.get("title") or "").lstrip()
-        return any(title.startswith(p) for p in _prefixes)
-
-    valid_articles = [a for a in valid_articles if not _is_daily(a)]
-
-    # 纯封面图版（2026-05-30）：只推「有封面」的文章，按「一三五」取第 1/3/5 篇。
-    # 某篇拉不到封面则被过滤掉、自动顺延到就近的有封面文章；3 篇天然不重复。
-    cover_articles = [a for a in valid_articles if _has_cover(a)]
-    # 不足 5 篇就有几篇放几篇；一篇都没有也照常给关注卡，不挡住新用户和旧封面已归档的机器。
-    top_articles = cover_articles[0:5:2] if len(cover_articles) >= 5 else cover_articles[:3]
-    if len(top_articles) < 3:
-        print(f"⚠️ 有封面的已发布文章只有 {len(cover_articles)} 篇，推荐阅读放 {len(top_articles)} 篇")
-
+def generate_recommend_html(articles=None, *, card=True, selected=False):
+    top_articles = articles if selected else select_recent(articles)
     html_parts = [] if not top_articles else [
         '<!-- 推荐阅读 -->',
         '<section style="margin: 48px 8px 0;">',
@@ -254,7 +214,8 @@ def generate_recommend_html(articles=None):
     #   2. 外层 section 必须带 class="mp_profile_iframe_wrp custom_select_card_wrp"
     #   3. mp-common-profile 必须带 class 和 data-pluginname
     ident = pc.identity()
-    if (ident.get("platform") or "").lower() == "wechat" and ident.get("biz_id"):
+    if card and (ident.get("platform") or "").lower() == "wechat" and ident.get("biz_id"):
+        ident = {k: escape(unescape(str(v))) for k, v in ident.items()}
         html_parts.append(f'''
 <!-- 关注卡片（微信官方组件） -->
 <section class="mp_profile_iframe_wrp custom_select_card_wrp">

@@ -4,7 +4,7 @@
 
 ## 统一入口
 
-- `write.py` -- 统一命令行入口，串联所有子命令：`new`、`check`、`images`、`bgm`、`podcast`、`render`、`draft`、`handoff`、`archive`、`finalize`、`physical-archive`。
+- `write.py` -- 统一命令行入口，串联所有子命令：`new`、`plan`、`check`、`images`、`bgm`、`podcast`、`render`、`draft`、`handoff`、`verify`、`archive`、`finalize`、`physical-archive`。
 
 ## 按职责分组
 
@@ -15,6 +15,7 @@
 | | `setup.py` | 交互式可选模块配置引导（music / podcast / website） |
 | 防泄底与标点 | `checks.py` | 只抓出版级事故（空文件 / 占位符 / AI 追踪参数 / 缺图 / 不兼容格式 / `——` 破折号检查），**零文风干预** |
 | | `normalize_cjk_punctuation.py` | 标点机械归一化（保留代码与引用，支持 `--` 破折号模式） |
+| 计划 | `article_plan.py` | 作者偏好、文章覆盖、素材发现、按源稿核对位置与组件 |
 | 配图与音频 | `image_tools.py` | Pillow 纯 Python 水印、微信格式转换与压缩（改名会同步正文引用，原图留存），配图计划转交 `sansheng-image` 的 `raw-batch` |
 | | `bgm_tools.py` | 解析主题曲生成单，调外部 `music.command` + `music.cover_command`（方向 A 无字版画封面），写 `_music-manifest.json` 并插 `AUDIO-CARD` |
 | | `podcast_tools.py` | 双主持播客：`notebooklm` 或 `nlm` 命令（可断点续跑）、`drama3` 逐句合成，成品 64k 单声道 |
@@ -22,7 +23,7 @@
 | | `music_manifest.py` | `_music-manifest.json` 校验与流媒体码率检查（`check_web_audio_delivery`） |
 | 排版与预览 | `md_render.py` | 内置纯 Python Markdown → HTML 渲染器（含 `_vendor/markdown_it`） |
 | | `format_layout.py` | 微信公众号 HTML 排版引擎（PART H2 / 时间线 H3 / 表格品牌化 / 导读栏 / 划重点 / 数字卡 / 步骤条 / 对比块 / 暗黑模式提醒 / 主题换皮） |
-| | `preview_wrap.py` | 生成离线可点「复制到公众号」的 `preview.html` |
+| | `preview_wrap.py` | 生成图文可复制、媒体可本地播放的 `preview.html` |
 | | `lint_templates.py` | 校验 `templates/*.html` 与 `audio_cards.py` 色值/圆角/微信禁用 CSS |
 | 发布与归档 | `draft_publish.py` | 创建公众号草稿并用 `draft/get` 读回；`_release-attempt.json` 记录提交状态，结果不明时停下待核对 |
 | | `wechat_api.py` / `wechat_tunnel.py` | 微信公众号官方 API（原子 token 缓存、IP 白名单自动 SSH 隧道） |

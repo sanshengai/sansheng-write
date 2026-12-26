@@ -8,11 +8,13 @@
 
 子命令：
   new              按 4 档模式（essay/share/tutorial/news）新建文章目录与极简 article-meta.yaml
+  plan             本篇素材、偏好与缺项
+  verify           只读复核源稿与公众号交接单
   check            防泄底与结构硬检（零文风干预）
   images           委派 sansheng-image 出图，或对现有图片做水印/压缩
   bgm              按 profile music.command 生成主题曲与方向 A 封面（或 --mp3 接入）
   podcast          NotebookLM 或 drama3 后台生成 64k 单声道播客
-  render           Markdown → 微信品牌 HTML + 一键复制预览页 preview.html
+  render           Markdown → 微信品牌 HTML + 本地媒体预览页 preview.html
   draft            微信公众号草稿箱幂等创建 + 官方 draft/get 读回 + 首层上传件整理
   handoff          导出中立 publish-manifest.json 交给 sansheng-distribute
   archive          作品库登记 + 派生视图刷新（articles.md / 作品看板.html）
@@ -37,6 +39,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_ROOT = SCRIPT_DIR.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import article_plan
 import bgm_tools
 import checks
 import draft_publish
@@ -47,10 +50,10 @@ import profile_config as pc
 import works_registry as wr
 
 MODE_DEFAULTS = {
-    "essay": {"category": "OBS", "outward_category": "insight", "music_enabled": True, "podcast_enabled": False},
-    "share": {"category": "AIT", "outward_category": "share", "music_enabled": False, "podcast_enabled": False},
-    "tutorial": {"category": "TUT", "outward_category": "tutorial", "music_enabled": False, "podcast_enabled": False},
-    "news": {"category": "OBS", "outward_category": "news", "music_enabled": False, "podcast_enabled": False},
+    "essay": {"category": "OBS", "outward_category": "insight"},
+    "share": {"category": "AIT", "outward_category": "share"},
+    "tutorial": {"category": "TUT", "outward_category": "tutorial"},
+    "news": {"category": "OBS", "outward_category": "news"},
 }
 
 
@@ -90,22 +93,8 @@ def cmd_new(args: argparse.Namespace) -> int:
     (art_dir / "素材").mkdir(exist_ok=True)
     (art_dir / "过程记录").mkdir(exist_ok=True)
 
-    defaults = MODE_DEFAULTS[args.mode]
-    meta = {
-        "title": topic,
-        "digest": "",
-        "mode": args.mode,
-        "category": defaults["category"],
-        "outward_category": defaults["outward_category"],
-        "tags": [],
-        "lead": {"line1": "", "line2": "", "subtitle": "", "tags": []},
-        "part_subtitles": [],
-        "cover": "素材/cover.png",
-        "source_url": "",
-        "music_enabled": defaults["music_enabled"],
-        "podcast_enabled": defaults["podcast_enabled"],
-        "podcast_cdn_url": "",
-    }
+    meta = yaml.safe_load((SCRIPT_DIR.parent / "templates/article-meta.template.yaml").read_text(encoding="utf-8"))
+    meta.update(title=topic, mode=args.mode, **MODE_DEFAULTS[args.mode])
     (art_dir / "article-meta.yaml").write_text(
         yaml.dump(meta, allow_unicode=True, sort_keys=False), encoding="utf-8"
     )
@@ -115,6 +104,20 @@ def cmd_new(args: argparse.Namespace) -> int:
     print(f"✅ 已新建文章目录（mode={args.mode}）：{art_dir}")
     print(f"   品牌上下文：{pc.profile_dir() / 'context.md'}")
     print(f"   原声锚点：{pc.voice_anchors_file()}")
+    return 0
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    d = _resolve_dir_arg(args)
+    plan = article_plan.build(d, checks._load_meta(d))
+    print(json.dumps(plan, ensure_ascii=False, indent=2, default=str))
+    return 2 if plan["missing"] else 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    d = _resolve_dir_arg(args)
+    path = handoff.export_wechat_spec(d, account=args.wechat_account, verify=True)
+    print(f"本地稿、素材与交接一致，平台待核：{path}")
     return 0
 
 
@@ -154,10 +157,12 @@ def cmd_images(args: argparse.Namespace) -> int:
     pc.bind_workspace(d)
     out: dict[str, Any] = {}
     if args.plan:
+        visual = article_plan.visual_plan(checks._load_meta(d))
         out["generate"] = image_tools.dispatch_image_plan(
             Path(args.plan).resolve(),
             article_dir=d,
             batch_threshold=args.batch_threshold,
+            directions=visual.get("directions") or {},
             dry_run=args.dry_run,
         )
     if not args.dry_run and (args.brand_only or args.plan):
@@ -378,6 +383,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_new.add_argument("--dir", default="", help="工作区锚点目录")
     p_new.set_defaults(func=cmd_new)
 
+    for command, action, help_text in (("plan", cmd_plan, "读取本稿意图、素材与待选项"),
+                                       ("verify", cmd_verify, "只读复核源稿与微信交接包")):
+        parser = sub.add_parser(command, help=help_text)
+        parser.add_argument("article_dir", nargs="?", default="")
+        parser.add_argument("--dir", default=".")
+        if command == "verify":
+            parser.add_argument("--wechat-account", required=True)
+        parser.set_defaults(func=action)
+
     p_chk = sub.add_parser("check", help="确定性防泄底与结构硬检（零文风干预）")
     p_chk.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
     p_chk.add_argument("--dir", default=".", help="文章目录")
@@ -417,7 +431,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pod.add_argument("--dry-run", action="store_true")
     p_pod.set_defaults(func=cmd_podcast)
 
-    p_ren = sub.add_parser("render", help="排版微信 HTML 并生成一键复制预览页 preview.html")
+    p_ren = sub.add_parser("render", help="排版微信 HTML 并生成本地媒体预览页 preview.html")
     p_ren.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
     p_ren.add_argument("--dir", default=".", help="文章目录")
     p_ren.add_argument("--no-preview", action="store_true")

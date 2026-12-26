@@ -17,24 +17,29 @@
 python3 "$SKILL/scripts/write.py" draft --dir <文章目录>
 ```
 
-脚本上传图片、创建草稿，再从官方接口读回标题、正文和图片核对。内容没变时重跑只核对原草稿，不会新建。加 `--dry-run` 可先在本地检查。
+脚本上传图片、创建草稿，再从官方接口读回标题、全文、图文顺序、链接和名片。手动插入的媒体另行核对。内容没变时重跑只核对原草稿，不会新建。加 `--dry-run` 可先在本地检查。
 
 - **改了内容再交**会新建一份，并报出旧草稿的 ID，提醒作者删掉旧的。
 - **提示结果不明**，说明请求发出后断了线，草稿可能已经建好。先到公众号草稿箱看有没有这一篇。确认没有，再加 `--confirm-not-created` 重试。
-- **没配置微信凭证**时，请作者从 `preview.html` 一键复制到后台。
+- 平台明确拒绝时，保留同一份源稿和组件。过程记录里的 _release-attempt.json 与 _release-history.jsonl 会记录失败步骤、返回码和稿件指纹。读回失败时保留已建草稿 ID，恢复时先复核原稿。
+- 纯图文可以从预览页复制。local_review_only 仅供本地验收，不能直投或把离线封存当成授权。
 
 交付时说明草稿标题、读回结果，以及还要作者手动上传的文件。
 
 ### 交给分发 Skill
 
 ```bash
-python3 "$SKILL/scripts/write.py" handoff --dir <文章目录>
-python3 "$SKILL/scripts/write.py" handoff --wechat-account <账号别名> --dir <文章目录>
+W="$SKILL/scripts/write.py"
+python3 "$W" handoff --wechat-account "$ACCOUNT" --dir "$D"
+python3 "$W" verify --wechat-account "$ACCOUNT" --dir "$D"
+P="$D/过程记录/publish"
+python3 "$DIST/scripts/publish.py" seal "$P/wechat-spec.json" --output "$P/sealed.json"
+python3 "$DIST/scripts/publish.py" check "$P/sealed.json"
 ```
 
-第一条导出 `publish-manifest.json`，内容是文章信息、图片和音频路径，供小红书、微博和 X 改写时取材。第二条另外在 `过程记录/publish/` 生成公众号交接单 `wechat-spec.json`，正文里留好音频位置，账号别名以分发 Skill 的配置为准。
+D 是文章目录，ACCOUNT 是分发配置中的账号别名，DIST 是 sansheng-distribute 目录。只取社交平台材料时省去 --wechat-account 即得到 publish-manifest.json。指定账号另产 article.html 和 wechat-spec.json。verify 从源稿对照媒体、图文、推荐和名片，再逐个比对交接正文与素材摘要。不要另拼一版 HTML 来验收。
 
-之后转到 `sansheng-distribute`，由它封存、核对授权并执行。各平台怎么改写、怎么发，按它的说明来。
+seal 和 check 仅做离线封存和核对，分发工具会绑定位置前后文。换文件或改稿后从源头重新渲染、交接、封存。实际提交由分发工具按授权执行，核对原生音视频对应关系和读回证据。封面随包供选用，能否设置及最终显示以平台为准。
 
 ## 正式发表后的收尾
 

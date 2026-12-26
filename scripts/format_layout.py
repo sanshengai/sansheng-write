@@ -332,7 +332,7 @@ def repair_missing_nested_emphasis(html, markdown_text):
     return html
 
 
-def check_all(html, cwd, meta=None):
+def check_all(html, cwd, meta=None, plan=None):
     """预发布自检，返回 (errors, warnings) 两个列表。
 
     meta: 可选，已读取的 article-meta.yaml dict。外部已读的话直接传入避免重复 log。
@@ -340,25 +340,10 @@ def check_all(html, cwd, meta=None):
     errors = []
     warnings = []
 
-    # 读取 meta 判断是否跳过字符数硬检查（图片 URL 占字符数很常见，默认降为 warning）
     if meta is None:
         meta = load_article_meta(cwd)
-    skip_char_count = bool(meta.get("skip_char_count", False))
-
-    # 1. 字符数检查（2026-04-23：默认 warning 不阻断，memory 里固化"图片原因超标但发布正常"）
-    content_match = re.search(r'<div id="output">([\s\S]*?)</div>\s*</body>', html)
-    if content_match:
-        chars = len(content_match.group(1).strip())
-        if skip_char_count:
-            log(f"📏 Content 字符数: {chars}（article-meta.yaml skip_char_count=true，已跳过检查）")
-        else:
-            if chars > 19000:
-                warnings.append(f"字符数 {chars}/20000 超限（图片 URL 占大头，通常不影响发布；如需硬阻断，移除 yaml 的 skip_char_count）")
-            elif chars > 17000:
-                warnings.append(f"字符数 {chars}/20000 接近上限")
-            log(f"📏 Content 字符数: {chars}/20000")
-    else:
-        errors.append("严重结构损坏：未找到 <div id=\"output\"> 或 </body>，MD转HTML解析失败")
+    if not re.search(r'<div id="output">\s*\S[\s\S]*?</div>\s*</body>', html):
+        errors.append('正文容器缺失或为空，请检查 Markdown 渲染结果')
 
     if _BROKEN_INLINE_FONT_RE.search(html):
         errors.append(
@@ -409,17 +394,11 @@ def check_all(html, cwd, meta=None):
     if "linear-gradient(" in html.lower():
         warnings.append("HTML 含 linear-gradient 渐变背景，微信深色模式可能触发兼容提示或发脏")
 
-    # 3. 文末组件。导读栏与 H2 由文章决定有无；推荐阅读取决于有没有带封面的往期文章。
-    import profile_config as _pc_chk
-    if "推荐阅读" not in html:
-        warnings.append("没有推荐阅读（作品库里还没有带封面的已发布文章）")
-    if "mp-common-profile" not in html:
-        ident = _pc_chk.identity()
-        wants_card = (ident.get("platform") or "").lower() == "wechat" and ident.get("biz_id")
-        if wants_card and not _pc_chk.using_example_profile():
-            errors.append("缺少关注卡片组件")
-        else:
-            warnings.append("没有关注卡片（在 profile 的 identity 里填好公众号信息后会自动出现）")
+    if plan:
+        if plan["recommendations"] and "推荐阅读" not in html:
+            errors.append("缺少计划中的推荐阅读")
+        if plan["card"] and "mp-common-profile" not in html:
+            errors.append("缺少计划中的关注名片")
 
     # 4. 关注卡片 data-id 存在性（biz 来自 profile.identity.biz_id）
     if "mp-common-profile" in html:
@@ -430,31 +409,10 @@ def check_all(html, cwd, meta=None):
     # 5. 图片 data-local-path 检查
     all_imgs = re.findall(r'<img[^>]+>', html)
     missing_dlp = [img for img in all_imgs if 'data-local-path' not in img]
-    # 排除推荐阅读卡片中的封面图（它们不需要 data-local-path）
+    missing_dlp = [img for img in missing_dlp if not re.search(r'src="(?:https?://|data:)', img)]
     missing_dlp = [img for img in missing_dlp if 'logo-white' not in img and 'logo-black' not in img]
     if missing_dlp:
         warnings.append(f"{len(missing_dlp)} 个 <img> 缺少 data-local-path")
-
-    # 7. 封面图标签是否残留在正文
-    # 2026-04-23 收紧：只匹配**本文相对路径**下的 cover（"素材/cover..."），
-    # 排除推荐阅读卡片里其他文章的绝对路径 cover（.../<数据目录>/30-xxx/素材/cover.png）
-    if re.search(r'<img[^>]*src="(?:\./)?素材[/\\]cover[^"/\\]*"', html, re.IGNORECASE):
-        warnings.append("正文中残留本文封面图 <img> 标签（应删除，封面图在微信后台设置）")
-
-    # 8. 表格单元格文字过长（表格内容须大模型精炼、非机械删词）
-    long_cells = 0
-    # 处理前是 <td>，处理后是 section 版格子（class="sw-td"），两种都认
-    cells = re.findall(r'<td[^>]*>([\s\S]*?)</td>', html)
-    cells += re.findall(r'<section class="sw-td"[^>]*>([\s\S]*?)</section>', html)
-    for td in cells:
-        txt = re.sub(r'<[^>]+>', '', td).strip()
-        if len(txt) > 22:
-            long_cells += 1
-    if long_cells:
-        warnings.append(
-            f"{long_cells} 个表格单元格文字 >22 字，建议用大模型精炼缩减（保留信息、非机械删词），"
-            f"避免手机端挤成多排；必要时配合 article-meta.yaml 的 table_widths 调列宽"
-        )
 
     return errors, warnings
 
@@ -469,7 +427,7 @@ def print_check_results(errors, warnings):
     for w in warnings:
         print(f"  ⚠️  {w}")
     if not errors and not warnings:
-        print("  ✅ 全部检查通过，可以发布")
+        print("  ✅ 本地排版检查通过")
     elif not errors:
         print(f"\n  ⚠️  {len(warnings)} 个警告（非阻塞），无错误")
     else:
@@ -506,17 +464,13 @@ def _auto_split_h2_subtitle(text):
     """尝试从 H2 文本自动拆解 "副标题[分隔符]主标题" 结构。
 
     仅用在 article-meta.yaml 未配置 part_subtitles 时的兜底。
-    为避免误伤，只匹配中文语境下高辨识度的分隔符，且对左右两段长度有约束。
+    识别中文语境下的分隔符，两侧必须都有文字。
 
     支持的分隔符（按优先级）：
     - 中文全角冒号 "："
     - 中文长破折号 "——"
     - 中文单破折号 "—"
     - 中间点 " · "（前后带空格，避免误伤 "Dan·Koe" 这类名字）
-
-    拆解约束：
-    - 分隔符左侧 ≤ 10 个字符 且 非空（适合充当小字副标题）
-    - 分隔符右侧 ≥ 2 个字符（主标题要有内容）
 
     返回：(主标题, 副标题) 或 (原文, None)
     """
@@ -530,7 +484,7 @@ def _auto_split_h2_subtitle(text):
         parts = re.split(pattern, text, maxsplit=1)
         if len(parts) == 2:
             left, right = parts[0].strip(), parts[1].strip()
-            if 1 <= len(left) <= 10 and len(right) >= 2:
+            if left and right:
                 return right, left
     return text, None
 
@@ -611,7 +565,7 @@ def _revert_part_h2(html):
     return html
 
 
-def process_h2(html, part_subtitles=None):
+def process_h2(html, part_subtitles=None, *, auto_split=True):
     """将原生 <h2> 转换为 PART 编号格式。
 
     副标题解析优先级：
@@ -644,7 +598,6 @@ def process_h2(html, part_subtitles=None):
 
     counter = [0]
     auto_split_count = [0]
-    missing = []
 
     def replacer(match):
         inner = match.group(1)
@@ -655,14 +608,13 @@ def process_h2(html, part_subtitles=None):
 
         manual_subtitle = subtitles[idx] if idx < len(subtitles) else None
         if manual_subtitle:
-            text, subtitle = raw_text, manual_subtitle
+            text, subtitle = raw_text, html_mod.escape(str(manual_subtitle))
+        elif not auto_split:
+            text, subtitle = raw_text, None
         else:
             text, subtitle = _auto_split_h2_subtitle(raw_text)
             if subtitle:
                 auto_split_count[0] += 1
-            else:
-                missing.append((counter[0], raw_text))
-
         return _build_part_h2(text, num, subtitle=subtitle)
 
     new_html, count = re.subn(r"<h2[^>]*>(.*?)</h2>", replacer, html, flags=re.DOTALL | re.IGNORECASE)
@@ -671,11 +623,6 @@ def process_h2(html, part_subtitles=None):
         log(f"✅ 成功将 {count} 个原生 H2 转换为 PART 格式")
         if auto_split_count[0]:
             log(f"   ↳ 其中 {auto_split_count[0]} 个通过分隔符自动拆出了副标题")
-        if missing:
-            log(f"⚠️  {len(missing)} 个 H2 无副标题（文本不含分隔符且未配置 part_subtitles）：")
-            for pnum, txt in missing:
-                log(f"     PART {pnum:02d}: 「{txt}」")
-            log("     如需补齐，请在 article-meta.yaml 的 part_subtitles 列表中按序填写")
     else:
         log("⏭️ 未发现原生 H2（可能已全部转换）")
 
@@ -701,6 +648,11 @@ def process_h3(html, style="timeline"):
 
     # 匹配 H2/H3 和 PART 标记（PART 标记新增了原文后缀：<!-- PART_H2_STYLE:原文 -->），
     # 同时把两个 H3 之间的内容作为独立片段
+    # 末节也必须在文章外壳以内闭合。
+    end = re.search(r'(?:</section>\s*)?</div>\s*</body>', html, re.I)
+    suffix = html[end.start():] if end else ""
+    if end:
+        html = html[:end.start()]
     parts = re.split(r'(<h[23][^>]*>.*?</h[23]>|<!-- PART_H2_STYLE[^>]*-->)', html, flags=re.DOTALL | re.IGNORECASE)
     result = []
     open_section = False   # 是否有未关闭的 H3 内容 section
@@ -729,7 +681,7 @@ def process_h3(html, style="timeline"):
         if re.match(r'<h3[^>]*>.*?</h3>', part, flags=re.DOTALL | re.IGNORECASE):
             # 遇到新 H3 前，先关闭上一个 H3 的内容区
             if open_section:
-                result.append('</section></section>')
+                result.append('</section>')
             inner = re.sub(r'<h3[^>]*>(.*?)</h3>', r'\1', part, flags=re.DOTALL | re.IGNORECASE)
             text = _clean_h3(inner)
             converted += 1
@@ -756,7 +708,7 @@ def process_h3(html, style="timeline"):
         elif re.match(r'<h2[^>]*>.*?</h2>', part, flags=re.DOTALL | re.IGNORECASE) or part.startswith('<!-- PART_H2_STYLE'):
             # 遇到新的 H2 或 PART 大标题，关闭上一个 H3 section 并重置编号
             if open_section:
-                result.append('</section></section>')
+                result.append('</section>')
                 open_section = False
             section_num = 0  # 🔑 每个 PART 内的 H3 编号从 1 重新开始
             result.append(part)
@@ -797,7 +749,7 @@ def process_h3(html, style="timeline"):
     else:
         log("⏭️ 未发现原生 H3")
 
-    return ''.join(result)
+    return ''.join(result) + suffix
 
 
 # ===== 【第 6 节】模块2 表格品牌化 =====
@@ -1200,41 +1152,6 @@ def _purge_existing_lead(html: str) -> tuple:
     return new_html, purged
 
 
-def _purge_orphan_hero_in_body(html):
-    """删除正文里散落的 hero.png 引用——hero 的唯一合法位置是导读栏（由 process_lead 自动注入）。
-
-    触发场景：作者在 .md 里手动写了 ![导读图](素材/hero.png)，
-    经 markdown→html 转换后变成 <p><img src="素材/hero.png" ...></p>，
-    会与导读栏内的 hero 图重复展示（曾踩坑：正文手嵌 hero 与导读栏重复）。
-
-    注意：必须在 _purge_existing_lead 之后、process_lead 重新注入导读栏之前调用，
-    避免误清导读栏内的合法 hero。
-    """
-    # 匹配独立段落的 hero 图（<p>...<img src="...hero...png"...></p>）
-    pattern = re.compile(
-        r'<p[^>]*>\s*(?:<a[^>]*>\s*)?<img[^>]*src="[^"]*hero[^"]*\.png"[^>]*>(?:\s*</a>)?\s*</p>',
-        flags=re.IGNORECASE,
-    )
-    new_html, n = pattern.subn('', html)
-    if n > 0:
-        log(f"🧹 已清理正文中 {n} 处散落的 hero 图引用（hero 仅在导读栏出现，禁止 .md 里手动嵌入）")
-    return new_html
-
-
-def _strip_body_h1(html):
-    """删除正文里的 <h1> 标题 —— 本 skill 正文**从不用 H1**（标题走 frontmatter / 公众号标题栏）。
-
-    触发场景（多次反馈"开篇标题重复 + 一道横杠"）：主笔在 .md 里写了 `# 标题`
-    （常与 frontmatter title 一字不差），经 baoyu-md `--keep-title` 转换后留在正文，渲染成带底部横杠的
-    大标题，与公众号文章自带的标题栏重复。正文层级只用 `## PART` / `### 时间线`，H1 一律剥。
-    """
-    pattern = re.compile(r'<h1[^>]*>.*?</h1>\s*', flags=re.IGNORECASE | re.DOTALL)
-    new_html, n = pattern.subn('', html)
-    if n > 0:
-        log(f"🧹 已剥离正文中 {n} 处 <h1> 标题（正文不用 H1；避免与公众号标题重复 + 横杠，标题走 frontmatter）")
-    return new_html
-
-
 def process_lead(html, cwd, args):
     """注入导读栏卡片到 div#output 内部最前面。
     强制幂等：每次执行都会先 purge 所有已存在实例，再重注入（确保文案最新）。
@@ -1246,12 +1163,6 @@ def process_lead(html, cwd, args):
     html, purged = _purge_existing_lead(html)
     if purged > 0:
         log(f"🧹 已清理 {purged} 份旧导读栏")
-
-    # 🔴 2026-04-22 新增：清正文里手动嵌的 hero 图，避免与导读栏内的 hero 重复
-    html = _purge_orphan_hero_in_body(html)
-
-    # 🔴 剥正文里的 <h1>（与公众号标题重复 + 横杠）
-    html = _strip_body_h1(html)
 
     # 没写导读就不放导读栏；绝不用通用占位文案替作者开场。
     if not any(getattr(args, k, None) for k in ("lead_line1", "lead_line2", "lead_subtitle")):
@@ -1275,13 +1186,15 @@ def process_lead(html, cwd, args):
                 logo_dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(logo_src, logo_dst)
                 log("🧩 已从 profile/brand/logo.png 补齐 素材/logo-white.png（导读栏底栏用）")
-            else:
-                log("⚠️ 素材/logo-white.png 缺失且 profile 无 brand/logo.png——导读栏底栏 logo 将裂图")
+
         except Exception as e:
             log(f"⚠️ 自动补齐 logo-white.png 失败：{e}")
 
     lead = tmpl_path.read_text(encoding="utf-8")
     lead = re.sub(r"^\s*<!--[\s\S]*?-->\s*", "", lead, count=1)
+
+    if not logo_dst.exists():
+        lead = re.sub(r'<img\b[^>]*logo-white\.png[^>]*>', '', lead)
 
     # 从命令行参数或默认值填充变量
     line1 = getattr(args, "lead_line1", None) or ""
@@ -1290,6 +1203,7 @@ def process_lead(html, cwd, args):
     tag1 = getattr(args, "lead_tag1", None) or ""
     tag2 = getattr(args, "lead_tag2", None) or ""
 
+    line1, line2, subtitle, tag1, tag2 = (html_mod.escape(str(v)) for v in (line1, line2, subtitle, tag1, tag2))
     lead = lead.replace("{{HERO_LINE1}}", line1)
     lead = lead.replace("{{HERO_LINE2}}", line2)
     lead = lead.replace("{{HERO_SUBTITLE}}", subtitle)
@@ -1301,9 +1215,12 @@ def process_lead(html, cwd, args):
     # Hero 图片（可选）：仅当素材目录存在 hero*.png 时渲染右侧小图；
     # 缺省不再伪造不存在的 素材/hero.png 引用，改为全宽文字导读卡。
     hero_files = list(Path(cwd).glob("素材/hero*.png")) + list(Path(cwd).glob("素材/hero*.jpg"))
-    if hero_files:
-        hero_rel = f"素材/{hero_files[0].name}"
-        hero_abs = str(hero_files[0]).replace("\\", "/")
+    hero = getattr(args, 'hero', None)
+    if hero is None and hero_files:
+        hero = f"素材/{hero_files[0].name}"
+    if hero:
+        hero_rel = html_mod.escape(hero)
+        hero_abs = html_mod.escape((Path(cwd) / hero).as_posix())
         lead = lead.replace(
             '<img src="{{HERO_IMAGE_URL}}"',
             f'<img src="{hero_rel}" data-local-path="{hero_abs}"',
@@ -1359,76 +1276,40 @@ def _hoist_audio_cards(new_html, anchor):
 # ===== 【第 8 节】模块4 底部推荐+名片 =====
 #  模块 4: 底部推荐阅读 + 关注名片
 # ========================================
-def process_footer(html, cwd=None):
-    """注入推荐阅读 + 关注卡片到 </div></body> 之前。
-    注意：generate_recommend_html.py 的输出已经包含关注卡片，
-    所以此处不再重复注入。
-    """
+def process_audio(html, plan):
+    """保留已制作的机器卡。显式锚点优先，卡片不能再产生第二个位置。"""
+    import audio_cards
+    cards = audio_cards.extract_cards(html)
+    for role in audio_cards.ROLE_ORDER:
+        html = audio_cards.block_pattern(role).sub("\n", html)
+    blocks = []
+    for slot in plan["media"]:
+        if not slot["inline"]:
+            role = slot["id"]
+            blocks.append(cards.get(role) or audio_cards.render_card(role, slot["title"]))
+    return html.replace('<div id="output">', '<div id="output">\n' + '\n'.join(blocks), 1)
 
-    # 幂等检查：全文搜索关注卡片标识
-    if "mp-common-profile" in html:
-        log("⏭️ 关注名片已在尾部，跳过")
+
+def process_footer(html, cwd=None, plan=None):
+    """按本稿生成，不经共享中间文件，重跑只替换本工具生成的尾栏。"""
+    import generate_recommend_html as rec
+    html = re.sub(r'<!-- WRITE-FOOTER -->.*?<!-- /WRITE-FOOTER -->', '', html, flags=re.S)
+    footer, _ = (rec.generate_recommend_html(plan["recommendations"], card=plan["card"], selected=True)
+                 if plan else rec.generate_recommend_html())
+    tail = plan and plan["tail"]
+    if tail:
+        path = html_mod.escape(tail["path"])
+        alt = html_mod.escape(tail.get("alt", ""))
+        local = html_mod.escape((Path(cwd)/tail["path"]).as_posix())
+        caption = html_mod.escape(tail.get("caption", ""))
+        image = f'<img src="{path}" data-local-path="{local}" alt="{alt}" style="display:block;width:100%;"/>'
+        footer = image + (f'<p>{caption}</p>' if caption else '') + footer
+    if not footer.strip():
         return html
-
-    # 先运行 generate_recommend_html.py 更新推荐列表
-    gen_script = SCRIPT_DIR / "generate_recommend_html.py"
-    # 产物落数据目录（SEP-10 修复：它渲染的是你的真实身份卡+文章清单，属个人数据，
-    # 不该写进公开仓工作树的 templates/——那里只放中性模板）
-    from profile_config import data_dir as _data_dir
-    recommend_file = _data_dir() / "recommend_articles.html"
-
-    if gen_script.exists():
-        log("正在调用 generate_recommend_html.py 生成最新推荐...")
-        result = subprocess.run(
-            # 🔴 必须把文章目录传给子进程：它默认按自己的 cwd（SCRIPT_DIR）绑定
-            # workspace，在子 worktree 里会绑到 skill 自身目录 → 作品库找不到 →
-            # 「未找到任何文章」→ 推荐卡与关注卡整段跳过（2026-09-14 实证）。
-            [sys.executable, str(gen_script), "html", "--dir", str(cwd or os.getcwd())],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            # 🔴 强制子进程以 UTF-8 输出。否则 Windows GBK 下
-            # generate_recommend_html.py 的 stdout 是 GBK 字节，父进程按 utf-8 解码会
-            # UnicodeDecodeError(0xd5) → 被误判 returncode!=0 → 静默跳过文末关注卡片。
-            env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
-            cwd=str(SCRIPT_DIR),
-        )
-        if result.returncode != 0:
-            # 🔴 生成失败时绝不读取 recommend_articles.html —— 它可能是上一篇文章
-            # 留下的陈旧产物，会把别人的推荐卡片贴进本篇。大声报错 + 跳过注入，
-            # 把现场暴露给编排器/操作者修复后重跑（fail-fast，不静默贴错内容）。
-            err = (result.stderr or result.stdout or "").strip()
-            log(
-                f"❌ generate_recommend_html.py 失败（returncode={result.returncode}）"
-                f"，跳过推荐阅读 + 关注卡片注入以避免贴入陈旧推荐。stderr: {err[:300]}"
-            )
-            return html
-
-    footer_html = ""
-    if recommend_file.exists():
-        footer_html = recommend_file.read_text(encoding="utf-8")
-        log(f"✅ 已读取推荐阅读 HTML（{len(footer_html)} 字符）")
-    else:
-        log("⚠️ 未找到 recommend_articles.html，跳过推荐阅读")
-
-    # generate_recommend_html.py 已内含关注卡片，无需重复追加
-    injection = f"\n{footer_html}\n"
-    new_html = re.sub(
-        r"</div>\s*</body>",
-        lambda m: f"{injection}</div>\n</body>",
-        html,
-    )
-
-    if new_html != html:
-        log("✅ 推荐阅读 + 关注名片已注入文末（由 generate_recommend_html 统一提供）")
-    return new_html
+    return re.sub(r'</div>\s*</body>', lambda m: '<!-- WRITE-FOOTER -->\n' + footer +
+                  '\n<!-- /WRITE-FOOTER -->' + m.group(), html, count=1)
 
 
-# ========================================
-# ===== 【第 9 节】模块5 品牌色全局替换 =====
-#  模块 5: 品牌色全局替换
-# ========================================
 def process_colors(html):
     """全局色值清洗"""
     changes = 0
@@ -1457,31 +1338,11 @@ def process_colors(html):
         flags=re.IGNORECASE | re.DOTALL,
     )
 
-    # 删除正文封面图（src 含 cover 的 img 行）
-    html_new = re.sub(r'<p[^>]*>\s*<img[^>]*src="[^"]*cover[^"]*"[^>]*/?\s*>\s*</p>', "", html, flags=re.IGNORECASE)
-    if html_new != html:
-        changes += 1
-        html = html_new
-
-    # 简化 HR 标签（baoyu 默认每个约 247 字符）
+    # 分隔线样式
     hr_new = '<hr style="border:0;border-top:1px solid rgba(0,0,0,0.1);margin:1.5em 8px;">'
     html_new = re.sub(r'<hr[^>]*class="hr"[^>]*>', hr_new, html)
     if html_new != html:
         changes += 1
-        html = html_new
-
-    # 清理字面量 \n（之前脚本 bug 留下的残留）
-    html = html.replace("\\n", "\n")
-
-    # 清理写作阶段遗留的方括号占位符段落
-    # 包括 [品牌头图位置]、[截图：xxx] 等
-    html_new = re.sub(
-        r'<p[^>]*>\s*\[[^\]]*(?:品牌头图|截图)[^\]]*\]\s*</p>',
-        '', html, flags=re.IGNORECASE
-    )
-    if html_new != html:
-        removed = len(re.findall(r'\[(?:品牌头图|截图)[^\]]*\]', html)) - len(re.findall(r'\[(?:品牌头图|截图)[^\]]*\]', html_new))
-        changes += removed
         html = html_new
 
     if changes > 0:
@@ -1500,31 +1361,20 @@ def process_prompts(html):
     删除 Markdown 中遗留的 '> **AI生图提示词**' 代码块。
     baoyu-markdown-to-html 转换后的实际结构：
       <blockquote ...><p ...><strong>AI生图提示词</strong>...</p><pre ...>...</pre></blockquote>
-    同时也删除紧邻其上的图标题行（如 <p><strong>图1：xxx</strong></p>）。
     """
     total_removed = 0
 
     # 模式1：删除包含 "AI生图提示词" 的完整 blockquote
     html_new = re.sub(
-        r'<blockquote[^>]*>[\s\S]*?AI生图提示词[\s\S]*?</blockquote>',
+        r'<blockquote[^>]*>(?:(?!</blockquote>)[\s\S])*?AI生图提示词[\s\S]*?</blockquote>',
         '', html, flags=re.IGNORECASE
     )
     if html_new != html:
         total_removed += html.count('AI生图提示词') - html_new.count('AI生图提示词')
         html = html_new
 
-    # 模式2：删除紧邻的图标题行 <p><strong>图N：xxx</strong></p>
-    # （图片已经以 <img> 形式存在于素材目录中）
-    html_new = re.sub(
-        r'<p[^>]*>\s*<strong[^>]*>图\d+：[^<]*</strong>\s*</p>',
-        '', html, flags=re.IGNORECASE
-    )
-    if html_new != html:
-        total_removed += 1
-        html = html_new
-
     if total_removed > 0:
-        log(f"✅ 已清除 {total_removed} 处 AI 生图提示词及图标题残留")
+        log(f"✅ 已清除 {total_removed} 处 AI 生图提示词残留")
     else:
         log("⏭️ 未发现 AI 生图提示词残留")
     return html
@@ -2181,20 +2031,26 @@ def run(args):
     if meta:
         apply_meta_to_args(args, meta)
 
-    # P2-b 字数对比（2026-05-22 旁观者复核：char_count_target 不再是死字段）
-    _md_path = os.path.join(cwd, "定稿.md")
-    if meta and meta.get("char_count_target") and os.path.exists(_md_path):
-        try:
-            _wc = len(Path(_md_path).read_text(encoding="utf-8"))
-            log(f"📐 字数：定稿.md 实际 {_wc} 字符 / article-meta 目标 "
-                f"{meta.get('char_count_target')}（不硬卡，仅供参考；偏离大则自查内容是否够实）")
-        except Exception:
-            pass
-
+    plan = None
+    disabled = []
+    if (args.all or args.footer or args.lead or args.h2 or getattr(args, "preview", False)) and (Path(cwd)/"定稿.md").is_file():
+        import article_plan
+        plan = article_plan.build(Path(cwd), meta or {})
+        disabled = plan["disabled"]
+        args.hero = plan["hero"]
+        if "lead" in disabled:
+            args.lead_line1 = args.lead_line2 = args.lead_subtitle = ""
+        if "subtitles" in disabled:
+            args.part_subtitles = []
+        for issue in plan["missing"]:
+            log("交接待补：" + issue)
+        for item in plan["review"]:
+            log("创作待定：" + item)
+        if plan["candidates"]:
+            log("可选素材（未绑定）：" + "、".join(plan["candidates"]))
     html = Path(target).read_text(encoding="utf-8")
 
     log(f"📄 开始处理: {target}")
-    log(f"📏 原始大小: {len(html)} 字符")
 
     # 判断是否有处理模块需要执行（--check 可单独运行）
     has_processing = any([args.all, args.h2, args.table, args.lead, args.footer,
@@ -2219,7 +2075,7 @@ def run(args):
         html = normalize_img_local_paths(html, cwd)
         if args.all or args.colors:
             html = process_colors(html)
-        if args.all or args.prompts:
+        if args.prompts:
             html = process_prompts(html)
         if args.all or getattr(args, 'highlights', False):
             html = process_highlights(html)
@@ -2243,7 +2099,7 @@ def run(args):
             part_subs = getattr(args, 'part_subtitles', None)
             if isinstance(part_subs, str):
                 part_subs = [s.strip() for s in part_subs.split(",") if s.strip()]
-            html = process_h2(html, part_subtitles=part_subs)
+            html = process_h2(html, part_subtitles=part_subs, auto_split="subtitles" not in disabled)
 
             # 始终处理 H3 为时间线样式
             html = process_h3(html, style="timeline")
@@ -2251,9 +2107,11 @@ def run(args):
             _tw = meta.get("table_widths") if meta else None
             html = process_table(html, table_widths=_tw)
         if args.all or args.lead:
+            if plan:
+                html = process_audio(html, plan)
             html = process_lead(html, cwd, args)
         if args.all or args.footer:
-            html = process_footer(html, cwd=cwd)
+            html = process_footer(html, cwd=cwd, plan=plan)
         if args.all or getattr(args, 'wechat_compat', False):
             html = process_wechat_compat(html)
 
@@ -2277,15 +2135,15 @@ def run(args):
         if getattr(args, "preview", False):
             sys.path.insert(0, str(SCRIPT_DIR))
             from preview_wrap import build_preview_html
-            prev = build_preview_html(Path(target), title=(meta or {}).get("title", ""))
-            log(f"🌐 已生成一键复制预览页：{prev}")
+            prev = build_preview_html(Path(target), plan=plan, title=(meta or {}).get("title", ""))
+            log(f"🌐 已生成本地预览页：{prev}")
 
     # --check 自检（处理后或单独运行）
     if getattr(args, 'check', False):
         # 如果刚写入过，重新读取最新版本
         if has_processing:
             html = Path(target).read_text(encoding="utf-8")
-        passed = print_check_results(*check_all(html, cwd, meta=meta))
+        passed = print_check_results(*check_all(html, cwd, meta=meta, plan=plan))
         if not passed:
             sys.exit(1)
 
@@ -2311,7 +2169,7 @@ def main():
 
     parser.add_argument("file", help="目标 HTML 文件路径")
     parser.add_argument("--all", action="store_true", help="执行所有处理模块")
-    parser.add_argument("--check", action="store_true", help="预发布自检（字符数/品牌色/组件完整性）")
+    parser.add_argument("--check", action="store_true", help="预发布自检（品牌色/组件完整性）")
     parser.add_argument("--h2", action="store_true", help="H2 转 PART 编号格式 + H3 转时间线格式")
     parser.add_argument("--part-subtitles", default=None,
                         help="PART 模式下各章节的灰色副标题，逗号分隔（如 \"产品逻辑,行业变局,用户画像\"）。不传则不显示副标题")

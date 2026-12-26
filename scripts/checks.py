@@ -33,6 +33,8 @@ _AI_LEFTOVER_RULES: list[tuple[str, str]] = [
 
 # 2. 未填草稿占位符与内部批注（扫全文）
 _PLACEHOLDER_RULES: list[tuple[str, str]] = [
+    (r"(?m)^>\s*\*\*AI生图提示词\*\*", "发现内部生图提示块，请确认并移出正文"),
+    (r"(?m)^\[(?:品牌头图位置|截图[：:][^\]]*)\]\s*$", "未替换的图片占位符"),
     (r"<!--\s*✏️\s*编辑建议", "未清理的「编辑建议」草稿注释"),
     (r"请主理人在此补充|\[⚠️", "未清理的人类经验插槽占位符"),
     (r"\[(?:INSERT|YOUR\s+\w+|待核实|待补充|待填|占位|插图|TODO|TK)\b[^\]]*\]", "未填写的方括号占位符"),
@@ -43,7 +45,9 @@ _PLACEHOLDER_RULES: list[tuple[str, str]] = [
 _BROKEN_STYLE_RE = re.compile(r'\bstyle\s*=\s*"[^"<>]*"(?=[^\s/>])', re.I)
 _SOURCE_STAMP_RE = re.compile(r'<meta name="sansheng-source" content="([0-9a-f]{64})">')
 _LAYOUT_META_KEYS = ("lead", "lead_line1", "lead_line2", "lead_subtitle", "lead_tag1", "lead_tag2",
-                     "tags", "part_subtitles", "table_widths")
+                     "mode", "tags", "part_subtitles", "table_widths", "media", "components", "tail",
+                     "local_theme", "local_recommend", "music_enabled", "podcast_enabled")
+_RENDER_STAMP_RE = re.compile(r'<meta name="sansheng-render" content="([0-9a-f]{64})">')
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _BARE_URL_RE = re.compile(r"(?<![\"'=(])https?://[^\s<>)\"']+")
 
@@ -173,7 +177,7 @@ def check_markdown(
             warnings.append(f"[L{ln}] 正文存在裸 URL，微信端可能破坏段落排版：{s[:60]}")
 
     # 7. part_subtitles 与 H2 数量对齐（仅当显式填写非空 part_subtitles 时检查）
-    if isinstance(meta, dict):
+    if isinstance(meta, dict) and meta.get("components") is not False and (meta.get("components") or {}).get("subtitles") is not False:
         subs = meta.get("part_subtitles") or []
         if isinstance(subs, list) and len(subs) > 0 and len(subs) != h2_count:
             errors.append(
@@ -214,7 +218,7 @@ def layout_fingerprint(article_dir: Path) -> str:
     """定稿正文与会进入排版的元数据的指纹；标题、摘要等不影响 HTML 的字段不计入。"""
     d = Path(article_dir)
     meta = _load_meta(d)
-    relevant = {k: meta[k] for k in _LAYOUT_META_KEYS if meta.get(k)}
+    relevant = {k: meta[k] for k in _LAYOUT_META_KEYS if k in meta}
     h = hashlib.sha256((d / "定稿.md").read_bytes())
     h.update(json.dumps(relevant, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8"))
     return h.hexdigest()
@@ -223,14 +227,21 @@ def layout_fingerprint(article_dir: Path) -> str:
 def stamp_html(article_dir: Path) -> None:
     """排版完成后把来源指纹写进 <head>（不进入微信正文），供交付前判断 HTML 是否过期。"""
     p = Path(article_dir) / "定稿.html"
-    html = _SOURCE_STAMP_RE.sub("", p.read_text(encoding="utf-8"))
+    html = _SOURCE_STAMP_RE.sub("", _RENDER_STAMP_RE.sub("", p.read_text(encoding="utf-8")))
     tag = f'<meta name="sansheng-source" content="{layout_fingerprint(article_dir)}">'
+    tag += f'<meta name="sansheng-render" content="{hashlib.sha256(html.encode()).hexdigest()}">'
     p.write_text(html.replace("</head>", f"{tag}</head>", 1), encoding="utf-8")
 
 
 def html_is_stale(article_dir: Path) -> bool | None:
     """True=定稿改过但没重新排版；None=旧版产物没有指纹，无法判断。"""
-    m = _SOURCE_STAMP_RE.search((Path(article_dir) / "定稿.html").read_text(encoding="utf-8"))
+    html = (Path(article_dir) / "定稿.html").read_text(encoding="utf-8")
+    render = _RENDER_STAMP_RE.search(html)
+    m = _SOURCE_STAMP_RE.search(html)
+    if render:
+        raw = _SOURCE_STAMP_RE.sub("", _RENDER_STAMP_RE.sub("", html))
+        if not m or render.group(1) != hashlib.sha256(raw.encode()).hexdigest():
+            return True
     return None if m is None else m.group(1) != layout_fingerprint(article_dir)
 
 
@@ -262,7 +273,7 @@ def check_article_dir(article_dir: Path, *, dash_style: str = "--", for_delivery
     if html_path.is_file():
         stale = html_is_stale(d)
         if stale:
-            msg = "定稿或排版元数据在上次排版后改过，请重新运行 write.py render"
+            msg = "定稿或排版元数据在上次排版后改过，或排版成品已改变，请重新运行 write.py render"
             (errors if for_delivery else warnings).append(f"[HTML] {msg}")
             return {"ok": len(errors) == 0, "errors": errors, "warnings": warnings}
         if stale is None and for_delivery:
