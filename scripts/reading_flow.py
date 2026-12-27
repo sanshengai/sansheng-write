@@ -76,7 +76,40 @@ def units(source, images):
         yield line, kind, text, refs
 
 
-def build(source, images, marks, cfg, slots=()):
+def _action(raw, source_url, review):
+    """只展开作者选择的操作说明。位置沿用文段意图，事实与语义由作者对照。"""
+    from datetime import date
+
+    if raw is None or raw is False:
+        return None, []
+    if not isinstance(raw, dict):
+        raise ValueError("layout.action 应为本稿的操作说明或 false")
+    facts = {"source_url": source_url}
+    for key in ("product", "primary", "search", "exceptions", "entries", "evidence"):
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            facts[key] = value.strip()
+    try:
+        facts["as_of"] = date.fromisoformat(str(raw.get("as_of"))).isoformat()
+    except ValueError:
+        review.append("操作说明缺有效核实日期，回查当前适用范围")
+    missing = [k for k in ("product", "primary", "exceptions", "evidence") if k not in facts]
+    if source_url and "entries" not in facts:
+        missing.append("entries")
+    if missing:
+        review.append("操作依据待核：" + "、".join(missing))
+    intents = []
+    for role, name in (("opening", "开头"), ("closing", "文末")):
+        part = raw.get(role)
+        if not isinstance(part, dict) or not part.get("at"):
+            review.append(f"未标明{name}操作说明的位置，单独阅读复核")
+            continue
+        intents.append(dict(part, action=role, purpose=f"只看{name}，能按自己的设备和条件找到首选操作，辅助入口不误导"))
+    review.append(f"按 {facts.get('as_of', '待核日期')} 的依据重新核实渠道、设备和版本，检查入口实际用途")
+    return facts, intents
+
+
+def build(source, images, marks, cfg, slots=(), *, action=None, source_url=""):
     indexed, contents, opening, gaps = [], [], [], []
     start = None
     def close():
@@ -104,7 +137,7 @@ def build(source, images, marks, cfg, slots=()):
         if picked:
             row["marks"] = [dict(text=m["text"], color=m["color"]) for m in picked]
         indexed.append(row)
-        contents.append(plain)
+        contents.append(text.strip())
         if kind != "paragraph":
             close()
             continue
@@ -125,7 +158,8 @@ def build(source, images, marks, cfg, slots=()):
         if type(key) is int:
             hits = [i for i, unit in enumerate(indexed) if unit["line"] == key]
         elif isinstance(key, str) and compact(key):
-            hits = [i for i, s in enumerate(contents) if compact(key) in s or key in indexed[i].get("refs", [])]
+            needle = compact(key)
+            hits = [i for i, s in enumerate(contents) if needle in compact(s) or key in indexed[i].get("refs", [])]
         else:
             raise ValueError("意图锚点需用原文片段、素材位置或行号")
         if len(hits) == 1:
@@ -134,7 +168,8 @@ def build(source, images, marks, cfg, slots=()):
     intents = cfg.get("intents", [])
     if not isinstance(intents, list):
         raise ValueError("layout.intents 应为列表")
-    for intent in intents:
+    facts, actions = _action(action, source_url, review)
+    for i, intent in enumerate(intents + actions):
         if not isinstance(intent, dict) or not isinstance(intent.get("purpose"), str) or not intent["purpose"].strip():
             raise ValueError("请说明这个单元想让读者明白什么")
         a = locate(intent.get("at"))
@@ -148,8 +183,18 @@ def build(source, images, marks, cfg, slots=()):
             raise ValueError("意图的 choice 应说明表达方式")
         spans.append(dict(first=span[0]["line"], last=span[-1]["line"], purpose=intent["purpose"],
                           choice=intent.get("choice", ""), cues=list(dict.fromkeys(c for u in span for c in u["cues"]))))
+        if i >= len(intents):
+            # 单独呈现每处读者能看到的文字。图片说明、链接目标不能充当可见操作。
+            lines = [t for t, u in zip(contents[a:b+1], span) if t and u["kind"] not in ("image", "media", "code")]
+            side, rest = ("前", a) if intent["action"] == "opening" else ("后", len(indexed)-b-1)
+            spans[-1].update(action=intent["action"], text=lines, outside=rest)
+            review.append(f"{intent['purpose']}（第 {span[0]['line']}–{span[-1]['line']} 行，{side}面另有 {rest} 个正文单元）")
+            if not lines:
+                review.append(f"第 {span[0]['line']} 行起缺少可单独阅读的操作文字")
+            if facts.get("search") and not any(facts["search"] in t for t in lines):
+                review.append(f"第 {span[0]['line']} 行起未找到指定搜索名，核对原样拼写与可见位置")
     if cfg.get("reading_review"):
-        if opening:
+        if opening and not actions:
             review.append("开篇行 " + "、".join(map(str, opening)) + "，核对读者能否把握主意和下一步，叙事可先入场")
         if gaps:
             g = max(gaps, key=lambda x: x["chars"])
@@ -167,7 +212,10 @@ def build(source, images, marks, cfg, slots=()):
         review.append(f"第 {pending_sources} 行原屏来源待核，不能只从中间图确认比例")
     if other_sources:
         review.append(f"第 {other_sources} 行含非实体设备截图，说明真实采集环境")
-    return dict(opening=opening, units=indexed, spans=spans, plain_runs=gaps, review=review)
+    result = dict(opening=opening, units=indexed, spans=spans, plain_runs=gaps, review=review)
+    if facts:
+        result["action"] = facts
+    return result
 
 
 class _Rendered(HTMLParser):

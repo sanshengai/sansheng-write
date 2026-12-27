@@ -25,6 +25,11 @@ def blank(*fields):
     return dict.fromkeys(fields)
 
 
+def intent_key(span):
+    lines = f"{span['first']}-{span['last']}"
+    return span["action"] + "/" + lines if "action" in span else lines
+
+
 def template(spec, digest):
     units, screens, videos, theme = parts(spec)
     if "reading" not in spec.get("layout", {}):
@@ -42,7 +47,9 @@ def template(spec, digest):
                 view["blocks"] = []
                 spans = spec["layout"]["reading"].get("spans", [])
                 if spans:
-                    view["intent_review"] = {f"{s['first']}-{s['last']}": None for s in spans}
+                    view["intent_review"] = {intent_key(s): None for s in spans}
+            if "action" in spec["layout"]["reading"]:
+                view["source_url"] = None
             if screens:
                 view["groups"] = {k: blank("derived", "display", "identity_match", "readable",
                                           "white_margin", "rounded") for k in screens}
@@ -303,10 +310,16 @@ def evaluate(spec, digest, record):
                     if spans:
                         roles = mapping(view.get("intent_review"))
                         for span in spans:
-                            key = f"{span['first']}-{span['last']}"
+                            key = intent_key(span)
                             decision = roles.get(key)
                             report.add(prefix + "/意图/" + key, [span["purpose"]] if decision is False else [],
                                        [] if type(decision) is bool else [span["purpose"]])
+                            if "action" in span:
+                                row = report.results[-1]
+                                row["action"] = span["action"]
+                                observed = view.get("source_url")
+                                expected = spec["layout"]["reading"]["action"]["source_url"]
+                                row["source_url_matches"] = observed == expected if isinstance(observed, str) else None
                 for name, item in screens.items():
                     compare_group(item, mapping(view.get("groups")).get(name), prefix + "/" + name, report)
                 if theme:
@@ -322,4 +335,9 @@ def evaluate(spec, digest, record):
                 report.add(prefix, ["额外视频位置"], [])
             for key, slot in videos.items():
                 compare_video(surface, slot, rows.get(key), chains.get(key), prefix + "/" + key, report)
-    return report.result()
+    result = report.result()
+    reading = spec["layout"]["reading"]
+    if "action" in reading:
+        result["action"] = dict(expected=reading["action"], review=reading.get("review", []),
+                                scope="分段结论取自人工读回。地址字段相同不证明落地功能或渠道现状。")
+    return result

@@ -125,7 +125,7 @@ def export_publish_manifest(article_dir: Path, *, skip_check: bool = False) -> P
             "category": str(meta.get("category") or "OBS"),
             "outward_category": str(meta.get("outward_category") or "insight"),
             "tags": list(meta.get("tags") or []),
-            "source_url": str(meta.get("source_url") or (pc.brand().get("publish") or {}).get("source_url_default") or ""),
+            "source_url": pc.resolve_source_url(meta),
         },
         "files": {
             "markdown": "定稿.md" if md_path.is_file() else "",
@@ -282,7 +282,7 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
     for key, value in (
         ("digest", str(meta.get("digest") or "").strip()[:120]),
         ("author", str(meta.get("author") or pc.brand().get("author") or "")),
-        ("source_url", draft_publish._resolve_source_url(meta)),
+        ("source_url", pc.resolve_source_url(meta)),
     ):
         if value:
             target[key] = value
@@ -322,6 +322,9 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
                 for item in spec["layout"]["images"]:
                     item.pop("geometry", None)
                 print("按 5.1 旧版范围复核，逐屏及分端记录待核。", file=sys.stderr)
+        elif isinstance(stored, dict) and re.fullmatch(r"5[.]2[.]\d+", str(stored.get("producer_version"))):
+            # 只允许版号差异，原有正文、元数据、版式和实际入口仍逐项比对。
+            spec["producer_version"] = stored["producer_version"]
         if stored != spec:
             raise ValueError("交接单与源稿或素材不一致")
         return spec_path

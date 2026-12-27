@@ -332,6 +332,16 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
+def resolve_source_url(meta: dict[str, Any]) -> str:
+    pub = brand().get("publish") or {}
+    raw = str(meta.get("source_url") or "").strip()
+    if raw == "treasure":
+        return str(pub.get("source_url_treasure") or pub.get("source_url_default") or "")
+    if raw and raw != "default":
+        return raw
+    return str(pub.get("source_url_default") or "")
+
+
 def brand() -> dict:
     """品牌 token（颜色 / 圆角 / 署名 / 身份卡）。
 

@@ -60,16 +60,6 @@ def _evidence(fragment: str):
     return reader.parts
 
 
-def _resolve_source_url(meta: dict[str, Any]) -> str:
-    pub = pc.brand().get("publish") or {}
-    raw = str(meta.get("source_url") or "").strip()
-    if raw == "treasure":
-        return str(pub.get("source_url_treasure") or pub.get("source_url_default") or "")
-    if raw and raw != "default":
-        return raw
-    return str(pub.get("source_url_default") or "")
-
-
 def _locate_cover(article_dir: Path, meta: dict[str, Any]) -> Path:
     custom = str(meta.get("cover") or "").strip()
     candidates = []
@@ -137,7 +127,7 @@ def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_creat
         raise ValueError("article-meta.yaml 缺少 title")
     digest = str(meta.get("digest") or "").strip()[:120]
     author = str(meta.get("author") or pc.brand().get("author") or "")
-    source_url = _resolve_source_url(meta)
+    source_url = pc.resolve_source_url(meta)
     cover_path = _locate_cover(d, meta)
     body_html = _extract_body(html_path.read_text(encoding="utf-8"))
     fields = {"title": title, "digest": digest, "author": author, "source_url": source_url}
@@ -169,6 +159,7 @@ def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_creat
             "reusable_media_id": reusable,
             "status": prev_attempt.get("status") or "",
             "warnings": chk["warnings"],
+            **({"action": plan["reading"]["action"]} if "action" in plan["reading"] else {}),
         }
 
     app_id, app_secret = wx.load_wechat_credentials(required=True)
@@ -254,6 +245,12 @@ def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_creat
         "superseded_media_id": superseded,
         "verified_at": datetime.now(timezone.utc).isoformat(),
     }
+    if "action" in plan["reading"]:
+        # 官方回执能说明地址字段是否保留，无法代替跳转和设备实测。
+        receipt["action"] = dict(expected=plan["reading"]["action"],
+                                 source_url_matches=items[0].get("content_source_url") == source_url
+                                 if "content_source_url" in items[0] else None,
+                                 review="重开后分读首尾并实测入口")
     (d / "过程记录" / "_draft-receipt.json").write_text(
         json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )

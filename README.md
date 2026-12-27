@@ -23,7 +23,7 @@
 | 新文章、大纲、标题 | `references/editorial.md` |
 | 改稿、核事实 | `references/review.md` |
 | 配图、排版 | `references/production.md` |
-| 文段意图、重点色、并排屏幕来源和各端画幅复核 | [版式交接](references/layout.md) |
+| 文段意图、首尾操作说明、重点色、并排屏幕来源和各端画幅复核 | [版式交接](references/layout.md) |
 | 主题曲、播客 | `references/audio.md` |
 | 草稿、分发交接、发表后收尾、朋友圈转发语 | `references/publish.md` |
 | 换配色 | `references/design-tokens.md` |

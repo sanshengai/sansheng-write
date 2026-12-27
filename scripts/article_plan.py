@@ -319,7 +319,11 @@ def build(d: Path, meta: dict, text: str | None = None) -> dict:
             candidates.extend(f for f in files if f not in used and not any(ref and Path(ref).name == f for ref in used)
                               and Path(f).suffix.lower() in IMAGE
                               and not Path(f).stem.startswith(("logo", "cover")))
-    return dict(reading=reading_flow.build(source, images, emphasis, layout, slots),
+    # 只用本稿声明的事实，不能继承作者目录里存放的历史渠道状态。
+    action = (meta.get("layout") or {}).get("action") if layout else None
+    reading = reading_flow.build(source, images, emphasis, layout, slots, action=action,
+                                 source_url=pc.resolve_source_url(meta) if action is not None else "")
+    return dict(reading=reading,
                 options=opts, missing=missing, review=review, disabled=disabled, headings=headings,
                 subheadings=subheadings, emphasis=emphasis,
                 subtitles=[] if "subtitles" in disabled or not headings else (meta.get("part_subtitles") or []),
