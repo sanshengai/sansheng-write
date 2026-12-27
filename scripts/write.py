@@ -117,7 +117,13 @@ def cmd_plan(args: argparse.Namespace) -> int:
 def cmd_verify(args: argparse.Namespace) -> int:
     d = _resolve_dir_arg(args)
     path = handoff.export_wechat_spec(d, account=args.wechat_account, verify=True)
-    print(f"本地稿、素材与交接一致，平台待核：{path}")
+    if args.readback:
+        import media_display
+        media_display.check_readback(json.loads(path.read_text(encoding="utf-8")), article_plan.sha256(path),
+                                     json.loads(Path(args.readback).read_text(encoding="utf-8")))
+        print("所提供的编辑器与读者媒体记录符合交接要求，仅限所列环境")
+    else:
+        print(f"本地稿、素材与交接一致，平台待核：{path}")
     return 0
 
 
@@ -156,6 +162,10 @@ def cmd_images(args: argparse.Namespace) -> int:
     d = _resolve_dir_arg(args)
     pc.bind_workspace(d)
     out: dict[str, Any] = {}
+    if args.devices:
+        import layout_contract, device_groups
+        cfg = layout_contract.settings(checks._load_meta(d), pc.brand().get("production") or {})
+        out["devices"] = device_groups.compose(d, cfg.get("device_groups"), dry_run=args.dry_run)
     if args.plan:
         visual = article_plan.visual_plan(checks._load_meta(d))
         out["generate"] = image_tools.dispatch_image_plan(
@@ -390,6 +400,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument("--dir", default=".")
         if command == "verify":
             parser.add_argument("--wechat-account", required=True)
+            parser.add_argument("--readback", help="核对保存重开后的编辑器与读者画面记录 JSON")
         parser.set_defaults(func=action)
 
     p_chk = sub.add_parser("check", help="确定性防泄底与结构硬检（零文风干预）")
@@ -402,6 +413,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_img = sub.add_parser("images", help="委派 sansheng-image 出图或纯 Python 水印压缩")
     p_img.add_argument("article_dir", nargs="?", default="", help="文章目录（也可传 --dir）")
     p_img.add_argument("--dir", default=".", help="文章目录")
+    p_img.add_argument("--devices", action="store_true", help="按 layout.device_groups 合成并排屏幕图")
     p_img.add_argument("--plan", default="", help="配图计划 JSON，交 sansheng-image 的 raw-batch")
     p_img.add_argument("--brand-only", "--compress", dest="brand_only", action="store_true", help="只对现有 素材/ 做格式转换、水印与压缩")
     p_img.add_argument("--no-watermark", action="store_true", help="不叠加品牌水印")

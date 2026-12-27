@@ -170,6 +170,7 @@ def _prepare_body_image(path: Path) -> tuple[str, str, bytes, str]:
         img.load()
         has_alpha = img.mode in ("RGBA", "LA") or "transparency" in img.info
         base = img.convert("RGBA" if has_alpha else "RGB")
+        transparent = has_alpha and base.getchannel("A").getextrema()[0] < 255
         for width in (2560, 2048, 1600, 1280, 1024, 800, 640):
             frame = base.copy()
             if frame.width > width:
@@ -179,6 +180,9 @@ def _prepare_body_image(path: Path) -> tuple[str, str, bytes, str]:
                 frame.save(buf, "PNG", optimize=True)
                 if buf.tell() <= BODY_IMAGE_MAX_BYTES:
                     return path.stem + ".png", "image/png", buf.getvalue(), f"压缩为 PNG {frame.width}px"
+                if transparent:
+                    # 先缩小带透明角的 PNG。转成 JPEG 会把暗色背景上的外轮廓抹掉。
+                    continue
                 frame = _flatten(frame)
             for quality in (88, 80, 72, 64):
                 buf = io.BytesIO()

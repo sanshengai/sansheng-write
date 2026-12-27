@@ -129,7 +129,7 @@ def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_creat
 
     plan = ap.build(d, meta)
     ap.require_ready(plan)
-    needs_slots = any(item["inline"] for item in plan["media"])
+    needs_slots = any(item["inline"] or item.get("presentation") == "native" for item in plan["media"])
     if not dry_run and (needs_slots or meta.get("local_review_only")):
         raise ValueError("仅供本地审阅或包含原位媒体，不能直投。原位媒体请使用 handoff")
     title = str(meta.get("title") or "").strip()

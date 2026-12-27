@@ -22,7 +22,7 @@ article-meta.yaml 的 components 按项覆盖。空值沿用偏好，auto 按已
 | 视频 | video 和 mv 按需选用。已有文件直接定位，未制作时把意图、位置及前后文交给 sansheng-video。新片按它的 brief.md、check_brief.py 和成片验收流程，取回成片与海报后再跑 plan |
 | 文末 | recommend 按作品库发表日期和序号取最近三条有效正式链接，排除本篇、重复和已知异号。production.covers 可按链接指定作者目录内的图。local_recommend 可逐项指定 title、url、cover。card 取账号配置 |
 
-需要给音视频指定位置时，见[正文定位和同名素材示例](media.md)。
+指定音视频位置见[正文定位](media.md)。处理并排屏幕、音乐卡、正文重点和横竖片时按[版式交接](layout.md)核对。
 
 ## 配图
 

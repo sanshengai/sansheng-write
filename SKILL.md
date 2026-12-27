@@ -17,7 +17,7 @@ allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Agent,
 | 改稿或核事实 | 读 [审稿](references/review.md)，保留未授权改动的部分 |
 | 制作图文、封面或接入视频 | 先跑 plan，再按 [制作](references/production.md) 补本篇缺项、render 并看预览。只改主题样式读 [设计参数](references/design-tokens.md) |
 | 确需制作主题曲或播客 | 读 [音频](references/audio.md)。两者与视频独立选择 |
-| 草稿、分发、发表后收尾或转发语 | 只读 [交付](references/publish.md) 对应小节。交接后用 verify 核对 |
+| 草稿、分发、发表后收尾或转发语 | 只读 [交付](references/publish.md) 对应小节。用 verify 核对本地交接，保存重开后另核[实际版式](references/layout.md) |
 
 命令入口为 `python3 "$SKILL/scripts/write.py" <命令> --help`。作者目录由 SANSHENG_WRITE_PROFILE_DIR 指定，找不到时运行 scripts/setup_check.py。可编辑源为定稿.md 与 article-meta.yaml。改动后重新渲染，保留源稿中的文字、图片和媒体位置。
 

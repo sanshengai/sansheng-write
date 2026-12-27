@@ -205,3 +205,203 @@ def test_repeat_inline_audio_without_video(tmp_path):
         assert [item["cover"] for item in plan["media"]] == ["素材/音乐封面.jpg", "素材/播客封面.jpg"]
     (d/"theme.mp3").write_bytes(b"different")
     assert ap.build(d, info)["missing"]
+
+
+def test_native_replaces_legacy_shell_and_keeps_mv(tmp_path):
+    import audio_cards
+    d = tmp_path
+    info = article(d, "开头。\n\n【发布媒体:mv】\n\n结尾。", layout={"theme_card":"native"},
+                   lead={"line1": "早安"}, media={"theme":{"path":"素材/song.mp3","title":"潮声"}})
+    audio_cards.upsert_card(d/"定稿.md","theme","旧歌名")
+    for filename in ["song.mp3","mv.mp4"]:
+        (d/"素材"/filename).write_bytes(b"sample")
+    first = render(d)
+    assert first == render(d) and first.index("早安") < first.index("【发布媒体:theme】") < first.index("开头。")
+    assert draft.publish_draft(d, dry_run=True)["route"] == "handoff"
+    with pytest.raises(ValueError, match="原位媒体"):
+        draft.publish_draft(d)
+    path = handoff.export_wechat_spec(d, account="test")
+    data = json.loads(path.read_text())
+    assert data["producer_version"] and [s["id"] for s in data["media_slots"]] == ["theme", "mv"]
+    assert data["media_slots"][0]["presentation"] == "native"
+    body = (path.parent/"article.html").read_text()
+    assert body.count("【发布媒体:theme】") == 1
+    preview = (d/"preview.html").read_text()
+    assert preview.count("<audio ") == preview.count("<video ") == 1
+    for output in [first, preview, body]:
+        assert "阅读配乐" not in output and "旧歌名" not in output
+    with pytest.raises(ValueError, match="配乐框"):
+        ap.audit(body + audio_cards.render_card("theme","旧歌名"),ap.build(d,info),(d/"定稿.md").read_text())
+    article(d, layout={"theme_card":"native"}, music_enabled=False)
+    assert "【发布媒体:" not in render(d)
+    assert not json.loads(handoff.export_wechat_spec(d,account="test").read_text())["media_slots"]
+
+
+def test_old_spec_and_framed_card(tmp_path):
+    article(tmp_path, layout={"theme_card":"framed"}, media={"theme":"素材/song.mp3"})
+    (tmp_path/"素材/song.mp3").write_bytes(b"sample")
+    assert render(tmp_path).count("阅读配乐") == 1
+    path = handoff.export_wechat_spec(tmp_path, account="test")
+    old = json.loads(path.read_text())
+    del old["layout"], old["producer_version"], old["media_slots"][0]["presentation"]
+    path.write_text(json.dumps(old))
+    assert handoff.export_wechat_spec(tmp_path, account="test",verify=True) == path
+    old["assets"][0]["sha256"] = ""
+    path.write_text(json.dumps(old))
+    with pytest.raises(ValueError,match="素材"):
+        handoff.export_wechat_spec(tmp_path, account="test",verify=True)
+
+
+def test_selected_text_in_body(tmp_path):
+    d = tmp_path
+    text = ('## 航行\n\n从**岸边**出发。\n\n### 望海\n\n<mark>起风了。</mark>\n\n'
+            '我看见<mark class="2">山影</mark>。\n\n***归途***\n\n`**示例**`')
+    info = article(d, text, layout={"review_emphasis": True}, part_subtitles=["向海上看"])
+    plan = ap.build(d, info)
+    assert [p["text"] for p in plan["emphasis"]] == ["岸边","起风了。","山影","归途"]
+    assert not ap.build(d,info,"## **航行**\n\n示例\n\n`**海**`")["emphasis"]
+    assert any("重点" in s for s in ap.build(d,info,"## 航行\n\n海上。")["review"])
+    body = draft._extract_body(render(d))
+    ap.audit(body,plan,text)
+    assert json.loads(handoff.export_wechat_spec(d, account="test").read_text())["layout"]["emphasis"] == plan["emphasis"]
+    for old, new, error in [('向海上看','', '副题'),('TIMELINE_H3_STYLE','', '分项'),
+                            ('起风了。', '</span>起风了。<span>', '重点')]:
+        with pytest.raises(ValueError,match=error):
+            ap.audit(body.replace(old,new),plan,text)
+
+
+def test_devices_pixels_white_corners_and_protection(tmp_path):
+    import device_groups
+    from PIL import Image
+    d = tmp_path
+    groups = {"素材/a.png":["red.png","blue.png"], "素材/b.png":["red.png","blue.png","red.png"]}
+    info = article(d,"![甲](素材/a.png)\n\n![乙](素材/b.png)",layout={"device_groups":groups})
+    for color in ("red","blue"):
+        Image.new("RGB",(48,96),color).save(d/(color+".png"))
+    assert write.main(["images",str(d),"--devices","--dry-run"]) == 0 and not (d/"素材/a.png").exists()
+    assert write.main(["images",str(d),"--devices"]) == 0
+    plan = ap.build(d,info)
+    assert not plan["missing"]
+    for item in plan["images"]:
+        assert item["white_margin"] and item["transparent_corners"]
+        with Image.open(d/item["path"]) as im:
+            for ref,(x,y,w,h) in zip(groups[item["path"]],item["screens"],strict=True):
+                assert im.crop((x,y,x+w,y+h)).tobytes() == Image.open(d/ref).convert("RGBA").tobytes()
+            for color in ("white","black"):
+                flat = Image.new("RGB",im.size,color)
+                flat.paste(im,mask=im.getchannel("A"))
+                assert flat.getpixel((0,0)) != flat.getpixel((im.width//2,0))
+                assert flat.getpixel((im.width//2,3)) == (255,255,255)
+    body = draft._extract_body(render(d))
+    assert body.count("border:1px solid #cad0d6") == 2
+    ap.audit(body,plan,(d/"定稿.md").read_text())
+    with pytest.raises(ValueError,match="外框"):
+        ap.audit(body.replace("border-radius:",""),plan,(d/"定稿.md").read_text())
+    Image.new("RGB",(48,96),"green").save(d/"blue.png")
+    assert ap.build(d,info)["missing"]
+    with pytest.raises(ValueError,match="已有不同内容"):
+        device_groups.compose(d,groups)
+    with pytest.raises(ValueError,match="指定"):
+        device_groups.compose(d,{})
+    with pytest.raises(ValueError,match="越出"):
+        device_groups.compose(d,{"../escape.png":["red.png","blue.png"]})
+    for value in ({"device_groups":{"x":[],"y":["one"]}},{"device_groups":{"":["a","b"]}},
+                  {"theme_card":""},{"device_alt_prefixes":[""]}):
+        with pytest.raises(ValueError):
+            ap.build(d,{**info,"layout":value})
+
+
+def test_display_aspects_per_slot_and_readback(tmp_path,monkeypatch):
+    import copy
+    import media_display as md
+    from PIL import Image
+    assert md.describe(dict(width=720,height=576,sample_aspect_ratio="64:45",
+                            side_data_list=[{"rotation":-90}]))["ratio"] == "9:16"
+    assert md.describe(dict(width=720,height=576,display_aspect_ratio="4:3"))["ratio"] == "4:3"
+    for bad in ("","0:0","9:0","wrong"):
+        with pytest.raises(ValueError):
+            md.ratio(bad)
+    monkeypatch.setattr(md.shutil,"which",lambda _:None)
+    d = tmp_path
+    assert md.probe(d/"unknown")["ratio"] is None
+    media = {"v":{"path":"素材/v.mp4","display_ratio":"9:16","cover":"素材/v.jpg"},
+             "mv":{"path":"素材/mv.mp4","display_ratio":"16:9"}}
+    article(d,"开头。\n\n【发布媒体:v】\n\n中间。\n\n【发布媒体:mv】\n\n结尾。",media=media)
+    for path in ("v.mp4","mv.mp4"):
+        (d/"素材"/path).write_bytes(b"sample")
+    Image.new("RGB",(90,160),"blue").save(d/"素材/v.jpg")
+    render(d)
+    preview = (d/"preview.html").read_text()
+    assert "aspect-ratio:9/16" in preview and "aspect-ratio:16/9" in preview
+    path = handoff.export_wechat_spec(d,account="test")
+    spec = json.loads(path.read_text())
+    assert spec["media_slots"][0]["display"]["source_poster"] == [90,160]
+    def sample(size):
+        return dict(frame=size,poster=size,picture=size,playing=True,identity_match=True,poster_match=True,
+                    full_picture=True,no_added_bars=True)
+    def view(surface):
+        return [dict(surface=surface,videos={"v":sample([320,569]),"mv":sample([320,180])})]
+    digest = ap.sha256(path)
+    record = dict(spec_sha256=digest,reopened=True,editor=view("desktop"),reader=view("mobile"))
+    record_path = d/"readback.json"
+    record_path.write_text(json.dumps(record))
+    assert write.main(["verify",str(d),"--wechat-account","test","--readback",str(record_path)]) == 0
+    for bad in ({}, None, {**record,"editor":[]},{**record,"reader":[]},{**record,"spec_sha256":"old"},
+                {**record,"reopened":False},{**record,"reader":[{}]}):
+        with pytest.raises(ValueError):
+            md.check_readback(spec,digest,bad)
+    for field,bad in (("frame",[320,240]),("picture",[320,180]),("poster",[]),("picture",None),
+                      ("poster_match",False),("no_added_bars",False),("identity_match",False)):
+        wrong = copy.deepcopy(record)
+        wrong["reader"][0]["videos"]["v"][field]=bad
+        with pytest.raises(ValueError,match=field):
+            md.check_readback(spec,digest,wrong)
+
+
+def test_song_readback():
+    from media_display import check_readback
+    spec = {"media_slots":[{"id":"theme","presentation":"native"}]}
+    view = dict(surface="example",theme=dict(native_cards=1,empty_frames=0,identity_match=True,presentation="native"))
+    record = dict(spec_sha256="digest",reopened=True,editor=[view],reader=[view])
+    check_readback(spec,"digest",record)
+    for key, value in [("empty_frames",1),("native_cards",0),("native_cards",2),("presentation","framed")]:
+        with pytest.raises(ValueError,match="主题曲"):
+            check_readback(spec,"digest",{**record,"reader":[{**view,"theme":{**view["theme"],key:value}}]})
+
+
+def test_large_group_stays_transparent_in_handoff(tmp_path):
+    import random
+    from PIL import Image
+    d = tmp_path
+    groups = {"素材/grid.png":["a.png","b.png"]}
+    article(d,"![并排](素材/grid.png)",layout={"device_groups":groups})
+    data = random.Random(42).randbytes(500 * 600 * 3)
+    for name in ("a.png","b.png"):
+        Image.frombytes("RGB",(500,600),data).save(d/name)
+    assert write.main(["images",str(d),"--devices"]) == 0
+    src = d/"素材/grid.png"
+    assert src.stat().st_size > wx.BODY_IMAGE_MAX_BYTES
+    render(d)
+    path = handoff.export_wechat_spec(d,account="test")
+    copy, = (path.parent/"images").glob("group-*.png")
+    assert copy.stat().st_size <= wx.BODY_IMAGE_MAX_BYTES
+    with Image.open(copy) as im:
+        assert im.mode == "RGBA" and im.getpixel((0,0))[3] == 0
+    assert copy.name in (path.parent/"article.html").read_text()
+    copy.write_bytes(b"")
+    with pytest.raises(ValueError,match="副本"):
+        handoff.export_wechat_spec(d,account="test",verify=True)
+
+
+def test_legacy_alt_and_optional_emphasis(tmp_path):
+    from PIL import Image
+    d = tmp_path
+    info = article(d,"![屏幕拼图甲](素材/photo.jpg)\n\n![海边](素材/beach.jpg)",
+                   layout={"device_alt_prefixes":["屏幕拼图"]})
+    for name in ("photo.jpg","beach.jpg"):
+        Image.new("RGB",(300,250),"ivory").save(d/"素材"/name)
+    plan = ap.build(d,info)
+    assert plan["images"][0]["white_margin"] is False
+    assert "role" not in plan["images"][1]
+    assert any("纯白" in r for r in plan["review"])
+    assert not any("重点" in r for r in ap.build(d,{**info,"layout":False})["review"])

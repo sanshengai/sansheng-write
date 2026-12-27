@@ -37,9 +37,9 @@ python3 "$DIST/scripts/publish.py" seal "$P/wechat-spec.json" --output "$P/seale
 python3 "$DIST/scripts/publish.py" check "$P/sealed.json"
 ```
 
-D 是文章目录，ACCOUNT 是分发配置中的账号别名，DIST 是 sansheng-distribute 目录。只取社交平台材料时省去 --wechat-account 即得到 publish-manifest.json。指定账号另产 article.html 和 wechat-spec.json。verify 从源稿对照媒体、图文、推荐和名片，再逐个比对交接正文与素材摘要。不要另拼一版 HTML 来验收。
+D 是文章目录，ACCOUNT 是分发配置中的账号别名，DIST 是 sansheng-distribute 目录。只取社交平台材料时省去 --wechat-account 即得到 publish-manifest.json。指定账号另产 article.html 和 wechat-spec.json。verify 从源稿对照媒体、图文、推荐和名片，再逐个比对交接正文与素材摘要。手工调整后再按[版式交接](layout.md)对照实际存稿。
 
-seal 和 check 仅做离线封存和核对，分发工具会绑定位置前后文。换文件或改稿后从源头重新渲染、交接、封存。实际提交由分发工具按授权执行，核对原生音视频对应关系和读回证据。封面随包供选用，能否设置及最终显示以平台为准。
+seal 和 check 仅做离线封存和核对，分发工具会绑定位置前后文。换文件或改稿后从源头重新渲染、交接、封存。实际提交由分发工具按授权执行，核对原生音视频对应关系和读回证据。记录保存重开后的原生音乐卡、逐片画框、封面和实际播放区。可用 [verify --readback](layout.md#核对已有记录) 检查记录。
 
 ## 正式发表后的收尾
 

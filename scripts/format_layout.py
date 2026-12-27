@@ -1286,7 +1286,12 @@ def process_audio(html, plan):
     for slot in plan["media"]:
         if not slot["inline"]:
             role = slot["id"]
-            blocks.append(cards.get(role) or audio_cards.render_card(role, slot["title"]))
+            if slot.get("presentation") == "native":
+                import article_plan
+                start, end = audio_cards.MARKERS[role]
+                blocks.append(f"{start}<p>{article_plan.marker(role)}</p>{end}")
+            else:
+                blocks.append(cards.get(role) or audio_cards.render_card(role, slot["title"]))
     return html.replace('<div id="output">', '<div id="output">\n' + '\n'.join(blocks), 1)
 
 
@@ -1513,7 +1518,7 @@ def process_highlights(html):
     if changes > 0:
         log(f"✅ 成功将 {changes} 处重点标记转换为主题色文字（{c_mark} 个一级 <mark> + {c_sub} 个二级 <mark class=2> + {c1+c2} 个粗斜体）")
     else:
-        log("⏭️ 未发现重点标记（<mark> 或粗斜体）")
+        log("⏭️ 无须转换 mark 或粗斜体，普通加粗由 Markdown 渲染")
 
     return html
 
@@ -2114,6 +2119,9 @@ def run(args):
             html = process_footer(html, cwd=cwd, plan=plan)
         if args.all or getattr(args, 'wechat_compat', False):
             html = process_wechat_compat(html)
+            if plan:
+                import device_groups
+                html = device_groups.style_groups(html, plan["images"], RADIUS_MODULE)
 
         # 最终清理：移除连续空行
         html = re.sub(r"\n{3,}", "\n\n", html)

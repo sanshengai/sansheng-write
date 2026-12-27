@@ -257,7 +257,13 @@ def process_article_images(
     converted: list[tuple[str, str]] = []
     files: list[str] = []
 
+    import checks, layout_contract, profile_config
+    cfg = layout_contract.settings(checks._load_meta(article_dir), profile_config.brand().get("production") or {})
+    groups = cfg.get("device_groups", {})
+    protected = {str((article_dir / name).resolve()) for target, refs in groups.items() for name in [target, *refs]}
     for p in sorted(assets_dir.rglob("*")):
+        if str(p.resolve()) in protected:
+            continue
         if not p.is_file() or p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".avif"):
             continue
         rel = p.relative_to(article_dir).as_posix()

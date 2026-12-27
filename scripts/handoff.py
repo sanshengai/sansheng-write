@@ -25,6 +25,7 @@ from urllib.parse import unquote
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 import article_plan as ap
+import layout_contract
 import audio_cards
 import checks
 import draft_publish
@@ -32,6 +33,12 @@ import profile_config as pc
 
 
 _sha256 = ap.sha256
+
+
+def producer_version():
+    import yaml
+    front = (SCRIPT_DIR.parent / "SKILL.md").read_text(encoding="utf-8").split("---", 2)[1]
+    return str(yaml.safe_load(front)["metadata"]["version"])
 
 
 def _safe_name(text: str) -> str:
@@ -103,7 +110,7 @@ def export_publish_manifest(article_dir: Path, *, skip_check: bool = False) -> P
 
     manifest = {
         "schema_version": 4,
-        "producer": "sansheng-write",
+        "producer": "sansheng-write", "producer_version": producer_version(),
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "article_dir": str(d),
         "article": {
@@ -122,6 +129,7 @@ def export_publish_manifest(article_dir: Path, *, skip_check: bool = False) -> P
             "html_sha256": _sha256(html_path) if html_path.is_file() else "",
             "preview_html": "preview.html" if preview_path.is_file() else "",
         },
+        "layout": layout_contract.brief(plan),
         "media": {
             **staged,
             "body_images": body_images, "tail": plan["tail"],
@@ -166,7 +174,7 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
     permitted = {Path(row["cover"]).resolve() for row in plan["recommendations"] if row["cover"]}
     body = draft_publish._extract_body(src.read_text(encoding="utf-8"))
     assets: dict[str, dict[str, Any]] = {}
-    slots: list[dict[str, str]] = []
+    slots: list[dict[str, Any]] = []
 
     def add_asset(ident: str, path: Path, kind: str) -> str:
         path = path.resolve()
@@ -180,7 +188,7 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
 
     for item in plan["media"]:
         key = item["id"]
-        if not item["inline"]:
+        if not item["inline"] and item.get("presentation") != "native":
             placeholder = audio_cards.CARD_COPY[key]["placeholder"]
             if body.count(placeholder) != 1:
                 raise ValueError(f"缺少或重复音频卡：{key}")
@@ -191,6 +199,9 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
             slot["cover_asset_id"] = add_asset("poster-" + asset[6:], d/item["cover"], "image")
         if item["title"]:
             slot["title"] = item["title"]
+        for field in ("display", "presentation"):
+            if field in item:
+                slot[field] = item[field]
         slots.append(slot)
     ap.audit(body, plan, (d / "定稿.md").read_text(encoding="utf-8"))
 
@@ -198,6 +209,8 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
     deps = out_dir / "images"
     if not deps.resolve().is_relative_to(d):
         raise ValueError("交接目录越界")
+
+    rounded = {d / item["path"] for item in plan["images"] if item.get("transparent_corners")}
 
     def rewrite(m: re.Match[str]) -> str:
         tag = m.group(0)
@@ -215,6 +228,23 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
         if not path.is_relative_to(d) and path not in permitted:
             raise ValueError("禁止携带文章目录外的非推荐图")
         digest = _sha256(path)
+        if path in rounded:
+            # 分发端可能优先压为 JPEG，交给它可直接上传的透明副本，母版留在原位。
+            import wechat_api
+            if path.stat().st_size > wechat_api.BODY_IMAGE_MAX_BYTES:
+                _, mime, data, _ = wechat_api._prepare_body_image(path)
+                if mime != "image/png":
+                    raise ValueError("并排图未能保留透明外角")
+                dest = deps / f"group-{digest[:16]}.png"
+                if dest.is_symlink():
+                    raise ValueError("禁止写入链接")
+                if not verify and not dest.exists():
+                    deps.mkdir(parents=True, exist_ok=True)
+                    with dest.open("xb") as f:
+                        f.write(data)
+                if not dest.is_file() or dest.read_bytes() != data:
+                    raise ValueError("并排图副本缺失或不一致")
+                path = dest
         if not path.is_relative_to(d):  # 推荐阅读引用其他文章的封面：复制一份随包走
             dest = deps / f"{digest[:16]}{path.suffix.lower()}"
             if dest.is_symlink():
@@ -250,7 +280,7 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
         "schema_version": 1, "local_review_only": bool(meta.get("local_review_only")),
         "meta_sha256": _sha256(d / "article-meta.yaml"),
         "job_id": "article-" + hashlib.sha256(d.name.encode("utf-8")).hexdigest()[:12],
-        "producer": "sansheng-write",
+        "producer": "sansheng-write", "producer_version": producer_version(),
         "content_status": "final",
         "source_root": str(d),
         "documents": [
@@ -260,13 +290,22 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
         ],
         "assets": list(assets.values()),
         "media_slots": slots,
+        "layout": layout_contract.brief(plan),
         "targets": [target],
     }
     spec_path = out_dir / "wechat-spec.json"
     if verify:
         if article.read_text(encoding="utf-8") != body + "\n":
             raise ValueError("交接正文与源稿排版不一致")
-        if json.loads(spec_path.read_text(encoding="utf-8")) != spec:
+        stored = json.loads(spec_path.read_text(encoding="utf-8"))
+        if isinstance(stored, dict) and "layout" not in stored and "producer_version" not in stored:
+            # 旧包仍逐字段比对原有合同。不能用它证明新加的版式和画幅已经通过。
+            del spec["layout"], spec["producer_version"]
+            for slot in slots:
+                slot.pop("display", None)
+                slot.pop("presentation", None)
+            print("旧版交接单只核对原有内容。核验新版式请重新渲染和交接。", file=sys.stderr)
+        if stored != spec:
             raise ValueError("交接单与源稿或素材不一致")
         return spec_path
     out_dir.mkdir(parents=True, exist_ok=True)

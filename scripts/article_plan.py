@@ -9,6 +9,9 @@ from html import unescape
 from urllib.parse import unquote
 
 import audio_cards
+import device_groups
+import layout_contract
+import media_display
 import generate_recommend_html as rec
 import music_manifest
 import profile_config as pc
@@ -113,6 +116,7 @@ def build(d: Path, meta: dict, text: str | None = None) -> dict:
     if not text.strip():
         raise ValueError("正文为空")
     opts = options(meta)
+    layout = layout_contract.settings(meta, pc.brand().get("production") or {})
     missing, review, disabled = [], [], sorted(k for k, v in opts.items() if v is False)
     def need(name, ready, note):
         if not ready and opts.get(name) in (True, "prefer"):
@@ -153,6 +157,16 @@ def build(d: Path, meta: dict, text: str | None = None) -> dict:
             image["path"] = local_path(d, path)
             if not (d/image["path"]).is_file():
                 missing.append("正文图缺失：" + path)
+    device_groups.annotate(d, images, layout, missing, review)
+    for image in images:
+        if re.search(r"入口海报|二维码", image["path"] + image["alt"]) and "role" not in image:
+            image["role"] = "poster"
+    subheadings = [tokens[i+1].content for i, t in enumerate(tokens) if t.type == "heading_open" and t.tag == "h3"]
+    emphasis = layout_contract.selections(source)
+    chapters = {p["chapter"] for p in emphasis}
+    if layout.get("review_emphasis") and (not chapters or
+            (len(headings) > 1 and (len(chapters) == 1 or chapters <= {0, len(headings)}))):
+        review.append("正文没有标重点，或重点集中在首尾或同一节，通读后由作者选取自然的词句，也可保留原样")
     lines = source.splitlines()
     for image in images:
         following = next((lines[i].strip() for i in range(image["line"], len(lines)) if lines[i].strip()), "")
@@ -253,12 +267,30 @@ def build(d: Path, meta: dict, text: str | None = None) -> dict:
             need("song_cover", poster, "主题曲歌封待选")
         slot = dict(id=key, role=role, kind=kind, path=path, cover=poster or "",
                     title=item.get("title") or "", inline=key in anchors)
+        if kind == "video":
+            try:
+                slot["display"] = media_display.probe(d/path, item.get("display_ratio"))
+            except ValueError as exc:
+                missing.append(f"媒体 {key} 显示比例错误：{exc}")
+            else:
+                if not slot["display"]["ratio"]:
+                    review.append(f"媒体 {key} 未能获取源显示比例，请核实后填 display_ratio")
+                if poster:
+                    size = media_display.cover_size(d/poster)
+                    slot["display"]["source_poster"] = size
+                    if not size or (slot["display"]["ratio"] and not media_display.matches(size,
+                            float(media_display.ratio(slot["display"]["ratio"])))):
+                        review.append(f"媒体 {key} 请核对封面方向和裁切")
+        elif role == "theme":
+            slot["presentation"] = "native" if key in anchors else layout.get("theme_card", "framed")
         if key in anchors:
             index = source.index(marker(key))
             end = index + len(marker(key))
             slot["source"] = {"line": source.count("\n", 0, index) + 1,
                               "before": source[max(index-48, 0):index], "after": source[end:end+48]}
         slots.append(slot)
+    if sum("presentation" in s for s in slots) > 1:
+        missing.append("主题曲只能绑定一次，其他音频请使用独立角色")
     for key in entries:
         raw = entries[key]
         kind = raw.get("kind", "video") if isinstance(raw, dict) else "video"
@@ -287,6 +319,11 @@ def build(d: Path, meta: dict, text: str | None = None) -> dict:
                               and Path(f).suffix.lower() in IMAGE
                               and not Path(f).stem.startswith(("logo", "cover")))
     return dict(options=opts, missing=missing, review=review, disabled=disabled, headings=headings,
+                subheadings=subheadings, emphasis=emphasis,
+                subtitles=[] if "subtitles" in disabled or not headings else (meta.get("part_subtitles") or []),
+                lead_content=({k: lead.get(k) or meta.get("lead_"+k) or (meta.get("tags") if k == "tags" else None)
+                               for k in ("line1", "line2", "subtitle", "tags", "tag1", "tag2")}
+                              if has_lead and "lead" not in disabled else {}),
                 lead=has_lead and "lead" not in disabled, hero=hero, cover=cover, images=images, tail=tail,
                 media=slots, candidates=candidates, recommendations=recent, card=card,
                 visual=visual_plan(meta))
@@ -302,6 +339,11 @@ def audit(body, plan, markdown):
     visible = unescape(re.sub(r"<[^>]+>", "", body))
     if MARKER.findall(visible) != [item["id"] for item in plan["media"]]:
         raise ValueError("正文媒体位置与计划不一致")
+    if any(s.get("presentation") == "native" for s in plan["media"]) and (
+            'data-audio-role="theme"' in body or
+            re.search(r"</span>\s*" + re.escape(audio_cards.CARD_COPY["theme"]["title"]) + r"\s*</section>", body)):
+        raise ValueError("原生音乐卡旁不能保留配乐框")
+    layout_contract.audit(body, plan)
     if plan["card"] and "<mp-common-profile" not in body:
         raise ValueError("缺少名片")
     if plan["lead"] and "LEAD-SECTION-START" not in body:

@@ -248,6 +248,8 @@ def cjk_friendly_emphasis(text: str) -> str:
     """CommonMark 的加粗 / 斜体规则在中文标点相邻时会失效（``**“词”**中文``）。这里直接改写成 HTML 标签，
     与 baoyu-md 的 remark-cjk-friendly 预处理等效：内部格式被压平成纯文本。"""
     text, bucket = _protect_code(text)
+    text = re.sub(r"\*\*\*(?=\S)([^\n*]+?)(?<=\S)\*\*\*",
+                  lambda m: f"<em><strong>{m.group(1)}</strong></em>", text)
     text = re.sub(r"\*\*(?=\S)([^\n]+?)(?<=\S)\*\*", lambda m: f"<strong>{m.group(1)}</strong>", text)
     text = re.sub(r"(?<![\*\w<])\*(?=[^\s*])([^\n*]+?)(?<=[^\s*])\*(?!\*)", lambda m: f"<em>{m.group(1)}</em>", text)
     return _restore(text, bucket)

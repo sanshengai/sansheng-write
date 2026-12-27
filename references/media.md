@@ -11,4 +11,4 @@ media:
   mv: {path: 素材/短片.mp4, role: mv}
 ```
 
-theme、podcast 未指定正文位置时排在开场后，已有机器卡可复用。也可在文中标明它们的位置。其他音频填 kind 为 audio。没有 MV 就省去其位置和声明，独立主题曲照常。已有 local_theme 的 audio、title、cover 也可直接用。配对只取文章内的实际文件，缺素材就保留位置，补件后重跑。
+theme、podcast 未指定正文位置时排在开场后，已有机器卡按[本篇版式](layout.md)处理。也可在文中标明它们的位置。其他音频填 kind 为 audio。没有 MV 就省去其位置和声明，独立主题曲照常。已有 local_theme 的 audio、title、cover 也可直接用。配对只取文章内的实际文件，缺素材就保留位置，补件后重跑。

@@ -45,7 +45,7 @@
 `write.py new` 建好目录后，正文写进 `定稿.md`，标题、摘要和模式写进 `article-meta.yaml`。
 
 - 章节用 H2，长章节里可以用 H3，都不手写编号。
-- 极少数要染主题色的短语用 `<mark>词</mark>`，普通强调用加粗。
+- 通读正文，挑出值得读者停一下的原词或整句，用 `**加粗**` 或 `<mark>重点</mark>` 留在原位。两者都随主题色显示。选哪些由作者决定，别按段凑数。
 - 破折号等标点按 profile 的 `writing.dash_style` 统一，默认 `--`。`check --fix` 会处理正文，不动引语和代码。
 
 其他版式组件见 [production.md](production.md)，写作时不用操心。写完接着按 [review.md](review.md) 通读。

@@ -18,6 +18,8 @@
 
 **References load on demand.** `SKILL.md` is a short routing table; each kind of request opens one page: `editorial` (drafting), `review` (revision and fact checks), `production` (images and layout), `audio` (theme song and podcast), `publish` (drafts, handoff, wrap-up), `design-tokens` (colors).
 
+[Layout handoff](references/layout.md) carries selected highlights, optional native music cards, grouped screenshots and per-video display ratios. Supply saved editor and reader measurements to check framing. Video playback alone cannot confirm the aspect ratio.
+
 Four modes (`essay`, `share`, `tutorial`, `news`) only set default visuals and music. They do not prescribe how to write.
 
 ---

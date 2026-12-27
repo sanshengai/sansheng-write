@@ -36,4 +36,4 @@ python3 "$SKILL/scripts/write.py" podcast --dir <文章目录>
 
 ## 接进正文
 
-两条命令都会在 `定稿.md` 里放好音频卡，重跑不会重复。之后重新 `render`。公众号的原生音频由作者手动上传，或交给分发 Skill，见 [publish.md](publish.md)。
+两条命令都会在 `定稿.md` 里放好音频卡，重跑不会重复。之后重新 `render`，选[原生单卡](layout.md)时只保留主题曲位置。公众号的原生音频由作者手动上传，或交给分发 Skill，见 [publish.md](publish.md)。

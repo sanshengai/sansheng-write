@@ -46,12 +46,18 @@ def build_preview_html(src_html: Path, title: str = "", out_path: Path | None = 
             key, tag = slot["id"], slot["kind"]
             source = _html.escape(slot["path"])
             cover = _html.escape(slot["cover"])
-            anchor = article_plan.marker(key) if slot["inline"] else audio_cards.CARD_COPY[key]["placeholder"]
+            native = slot.get("presentation") == "native"
+            anchor = article_plan.marker(key) if slot["inline"] or native else audio_cards.CARD_COPY[key]["placeholder"]
             if not source or not (src_html.parent / slot["path"]).is_file():
                 continue
             poster = f' poster="{cover}"' if cover and tag == "video" else ""
             image = f'<img src="{cover}" alt="音频封面" style="max-width:100%">' if cover and tag == "audio" else ""
-            player = f'<{tag} data-slot="{key}" controls preload="metadata" style="width:100%" src="{source}"{poster}></{tag}>'
+            aspect = (slot.get("display") or {}).get("ratio")
+            sizing = f";aspect-ratio:{aspect.replace(':','/')};object-fit:contain" if aspect else ""
+            player = f'<{tag} data-slot="{key}" controls preload="metadata" style="width:100%{sizing}" src="{source}"{poster}></{tag}>'
+            if native:
+                image = image.replace("max-width:100%", "width:48px;vertical-align:middle")
+                image += " " + _html.escape(slot["title"])
             fragment = fragment.replace(anchor, image + player, 1)
     rendered = tpl.replace("{{TITLE}}", _html.escape(title, quote=True)).replace("<!--WECHAT_CONTENT-->", fragment)
     target = out_path or (src_html.parent / "preview.html")

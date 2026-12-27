@@ -46,7 +46,7 @@ _BROKEN_STYLE_RE = re.compile(r'\bstyle\s*=\s*"[^"<>]*"(?=[^\s/>])', re.I)
 _SOURCE_STAMP_RE = re.compile(r'<meta name="sansheng-source" content="([0-9a-f]{64})">')
 _LAYOUT_META_KEYS = ("lead", "lead_line1", "lead_line2", "lead_subtitle", "lead_tag1", "lead_tag2",
                      "mode", "tags", "part_subtitles", "table_widths", "media", "components", "tail",
-                     "local_theme", "local_recommend", "music_enabled", "podcast_enabled")
+                     "local_theme", "local_recommend", "music_enabled", "podcast_enabled", "layout")
 _RENDER_STAMP_RE = re.compile(r'<meta name="sansheng-render" content="([0-9a-f]{64})">')
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _BARE_URL_RE = re.compile(r"(?<![\"'=(])https?://[^\s<>)\"']+")
