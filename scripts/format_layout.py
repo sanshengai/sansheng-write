@@ -2131,6 +2131,13 @@ def run(args):
         html = process_theme(html)
 
         Path(target).write_text(html, encoding="utf-8")
+        if plan and args.all and (Path(cwd) / "定稿.md").is_file():
+            import md_render, reading_flow, draft_publish
+            _, source = md_render.parse_frontmatter((Path(cwd)/"定稿.md").read_text(encoding="utf-8"))
+            state = reading_flow.rendered(source, draft_publish._extract_body(html), plan)
+            log(f"正文定位 {len(state['matched'])} 处，待核行 {state['pending'] or '无'}")
+            for note in plan["reading"]["review"]:
+                log("通读 · " + note)
         log(f"🎉 处理完成，已保存至 {target}")
         try:
             import profile_config as _pc

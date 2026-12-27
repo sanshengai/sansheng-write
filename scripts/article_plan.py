@@ -11,6 +11,7 @@ from urllib.parse import unquote
 import audio_cards
 import device_groups
 import layout_contract
+import reading_flow
 import media_display
 import generate_recommend_html as rec
 import music_manifest
@@ -318,7 +319,8 @@ def build(d: Path, meta: dict, text: str | None = None) -> dict:
             candidates.extend(f for f in files if f not in used and not any(ref and Path(ref).name == f for ref in used)
                               and Path(f).suffix.lower() in IMAGE
                               and not Path(f).stem.startswith(("logo", "cover")))
-    return dict(options=opts, missing=missing, review=review, disabled=disabled, headings=headings,
+    return dict(reading=reading_flow.build(source, images, emphasis, layout, slots),
+                options=opts, missing=missing, review=review, disabled=disabled, headings=headings,
                 subheadings=subheadings, emphasis=emphasis,
                 subtitles=[] if "subtitles" in disabled or not headings else (meta.get("part_subtitles") or []),
                 lead_content=({k: lead.get(k) or meta.get("lead_"+k) or (meta.get("tags") if k == "tags" else None)
@@ -370,6 +372,7 @@ def audit(body, plan, markdown):
         html = re.sub(r"""<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>""", image_tag, html, flags=re.I)
         return re.sub(r"\s+", "", unescape(re.sub(r"<[^>]*>", "", html)))
 
+    plan["reading"]["rendered"] = reading_flow.rendered(md_render.parse_frontmatter(markdown)[1], body, plan)
     stream = clean(body)
     offset = 0
     def expect(text, label):

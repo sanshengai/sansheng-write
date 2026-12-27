@@ -30,6 +30,14 @@ def settings(meta, production):
         if not isinstance(target, str) or not target.strip() or not isinstance(screens, list) or len(screens) == 1 or not all(
                 isinstance(x, str) and x.strip() for x in screens):
             raise ValueError("每组须提供至少两张原屏，已有成图可填空列表")
+    if type(config.get("reading_review", False)) is not bool:
+        raise ValueError("reading_review 需为布尔值")
+    if config.get("device_fit", "original") not in ("original", "equal_height"):
+        raise ValueError("device_fit 需为 original 或 equal_height")
+    sources = config.get("device_sources", {})
+    if not isinstance(sources, dict) or not all(isinstance(k, str) and k.strip() and isinstance(v, dict)
+                                                and isinstance(v.get("origin", k), str) for k, v in sources.items()):
+        raise ValueError("device_sources 须按屏幕文件提供来源")
     return config
 
 
@@ -137,7 +145,7 @@ def audit(body, plan):
 
 def brief(plan):
     """随包保留交接者须对照的项目，平台证据另收。"""
-    return {key: plan[key] for key in ("headings", "subheadings", "subtitles", "lead", "lead_content",
+    return {key: plan[key] for key in ("reading", "headings", "subheadings", "subtitles", "lead", "lead_content",
                                         "hero", "cover", "emphasis", "card", "review", "tail")} | {
         "directions": plan["visual"].get("directions", {}),
         "images": [i for i in plan["images"] if i.get("role")],

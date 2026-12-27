@@ -13,9 +13,9 @@ allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Agent,
 | 本次需要 | 开工方式 |
 |---|---|
 | 只改标题、开头或一句话 | 读原话和相关段落，直接交付局部结果。只有需要模仿作者语气才取原声样本 |
-| 新文或大纲 | 读 [写作](references/editorial.md) 和作者的 context.md、voice-anchors.md。用 new 建稿 |
+| 新文或大纲 | 读 [写作](references/editorial.md) 和作者的 context.md、voice-anchors.md。先理清各段作用和读者看到的证据，用 new 建稿 |
 | 改稿或核事实 | 读 [审稿](references/review.md)，保留未授权改动的部分 |
-| 制作图文、封面或接入视频 | 先跑 plan，再按 [制作](references/production.md) 补本篇缺项、render 并看预览。只改主题样式读 [设计参数](references/design-tokens.md) |
+| 制作图文、封面或接入视频 | 先看 plan 的 reading 和素材，再按 [制作](references/production.md) 补本篇缺项、render 并看预览。只改主题样式读 [设计参数](references/design-tokens.md) |
 | 确需制作主题曲或播客 | 读 [音频](references/audio.md)。两者与视频独立选择 |
 | 草稿、分发、发表后收尾或转发语 | 只读 [交付](references/publish.md) 对应小节。用 verify 核对本地交接，保存重开后另核[实际版式](references/layout.md) |
 

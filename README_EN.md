@@ -52,7 +52,7 @@ python3 scripts/write.py archive --dir <article_dir>
 python3 scripts/write.py finalize <published_url> --dir <article_dir>
 ```
 
-Place audio and video markers in the source. Preview the local players, then use `handoff` and `verify` with the same account alias for native media. Local checks leave platform verification pending.
+Place audio and video markers in the source. Preview the local players, then use `handoff` and `verify` with the same account alias for native media. Use `plan --reading` to review the opening, the purpose of each passage and runs of plain text. Use `verify --readback-template` for a blank record, then `verify --readback` to check observed text, screen proportions and video geometry for each measured environment. Local checks leave platform verification pending.
 
 Create the WeChat draft with either `draft` or `handoff --wechat-account <alias>` (for `sansheng-distribute`), not both.
 

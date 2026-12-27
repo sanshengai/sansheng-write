@@ -100,6 +100,11 @@ def export_publish_manifest(article_dir: Path, *, skip_check: bool = False) -> P
     md_path = d / "定稿.md"
     html_path = d / "定稿.html"
     preview_path = d / "preview.html"
+    if html_path.is_file() and not skip_check:
+        import md_render, reading_flow
+        _, source = md_render.parse_frontmatter(md_path.read_text(encoding="utf-8"))
+        plan["reading"]["rendered"] = reading_flow.rendered(
+            source, draft_publish._extract_body(html_path.read_text(encoding="utf-8")), plan)
     dist_cfg = pc.distribute_config()
 
     body_images: list[dict[str, Any]] = []
@@ -229,6 +234,7 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
             raise ValueError("禁止携带文章目录外的非推荐图")
         digest = _sha256(path)
         if path in rounded:
+            master = path
             # 分发端可能优先压为 JPEG，交给它可直接上传的透明副本，母版留在原位。
             import wechat_api
             if path.stat().st_size > wechat_api.BODY_IMAGE_MAX_BYTES:
@@ -245,6 +251,10 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
                 if not dest.is_file() or dest.read_bytes() != data:
                     raise ValueError("并排图副本缺失或不一致")
                 path = dest
+            import device_groups
+            for image in plan["images"]:
+                if image.get("geometry") and d/image["path"] == master:
+                    device_groups.prepared(image, path)
         if not path.is_relative_to(d):  # 推荐阅读引用其他文章的封面：复制一份随包走
             dest = deps / f"{digest[:16]}{path.suffix.lower()}"
             if dest.is_symlink():
@@ -305,6 +315,13 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
                 slot.pop("display", None)
                 slot.pop("presentation", None)
             print("旧版交接单只核对原有内容。核验新版式请重新渲染和交接。", file=sys.stderr)
+        elif isinstance(stored, dict) and re.fullmatch(r"5[.]1[.]\d+", str(stored.get("producer_version"))):
+            if "reading" not in (stored.get("layout") or {}):
+                spec["producer_version"] = stored["producer_version"]
+                spec["layout"].pop("reading")
+                for item in spec["layout"]["images"]:
+                    item.pop("geometry", None)
+                print("按 5.1 旧版范围复核，逐屏及分端记录待核。", file=sys.stderr)
         if stored != spec:
             raise ValueError("交接单与源稿或素材不一致")
         return spec_path

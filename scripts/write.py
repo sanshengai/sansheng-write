@@ -110,18 +110,31 @@ def cmd_new(args: argparse.Namespace) -> int:
 def cmd_plan(args: argparse.Namespace) -> int:
     d = _resolve_dir_arg(args)
     plan = article_plan.build(d, checks._load_meta(d))
-    print(json.dumps(plan, ensure_ascii=False, indent=2, default=str))
+    result = plan
+    if args.reading:
+        result = {**plan["reading"], "missing": plan["missing"]}
+    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     return 2 if plan["missing"] else 0
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
     d = _resolve_dir_arg(args)
     path = handoff.export_wechat_spec(d, account=args.wechat_account, verify=True)
-    if args.readback:
+    if args.readback_template or args.readback:
+        import readback
+        spec = json.loads(path.read_text(encoding="utf-8"))
+        digest = article_plan.sha256(path)
+        if args.readback_template:
+            print(json.dumps(readback.template(spec, digest), ensure_ascii=False, indent=2))
+            return 0
+        record = json.loads(Path(args.readback).read_text(encoding="utf-8"))
+        if isinstance(record, dict) and ("schema" in record or "views" in record):
+            report = readback.evaluate(spec, digest, record)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0 if report["status"] == "通过" else 2
         import media_display
-        media_display.check_readback(json.loads(path.read_text(encoding="utf-8")), article_plan.sha256(path),
-                                     json.loads(Path(args.readback).read_text(encoding="utf-8")))
-        print("所提供的编辑器与读者媒体记录符合交接要求，仅限所列环境")
+        media_display.check_readback(spec, digest, record)
+        print("旧式媒体记录符合所列画面要求。正文、逐屏、上传链路与其他端待核")
     else:
         print(f"本地稿、素材与交接一致，平台待核：{path}")
     return 0
@@ -165,7 +178,7 @@ def cmd_images(args: argparse.Namespace) -> int:
     if args.devices:
         import layout_contract, device_groups
         cfg = layout_contract.settings(checks._load_meta(d), pc.brand().get("production") or {})
-        out["devices"] = device_groups.compose(d, cfg.get("device_groups"), dry_run=args.dry_run)
+        out["devices"] = device_groups.compose(d, cfg.get("device_groups"), config=cfg, dry_run=args.dry_run)
     if args.plan:
         visual = article_plan.visual_plan(checks._load_meta(d))
         out["generate"] = image_tools.dispatch_image_plan(
@@ -398,9 +411,13 @@ def build_parser() -> argparse.ArgumentParser:
         parser = sub.add_parser(command, help=help_text)
         parser.add_argument("article_dir", nargs="?", default="")
         parser.add_argument("--dir", default=".")
+        if command == "plan":
+            parser.add_argument("--reading", action="store_true", help="仅看开篇、段落、意图、连续正文及待核位置")
         if command == "verify":
             parser.add_argument("--wechat-account", required=True)
-            parser.add_argument("--readback", help="核对保存重开后的编辑器与读者画面记录 JSON")
+            evidence = parser.add_mutually_exclusive_group()
+            evidence.add_argument("--readback", help="核对保存重开后的环境和画面记录 JSON")
+            evidence.add_argument("--readback-template", action="store_true", help="按本次交接单输出空白读回记录")
         parser.set_defaults(func=action)
 
     p_chk = sub.add_parser("check", help="确定性防泄底与结构硬检（零文风干预）")

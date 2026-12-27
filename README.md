@@ -23,7 +23,7 @@
 | 新文章、大纲、标题 | `references/editorial.md` |
 | 改稿、核事实 | `references/review.md` |
 | 配图、排版 | `references/production.md` |
-| 正文重点、原生音乐卡、并排截图、横竖片与保存后画幅核验 | [版式交接](references/layout.md) |
+| 文段意图、重点色、并排屏幕来源和各端画幅复核 | [版式交接](references/layout.md) |
 | 主题曲、播客 | `references/audio.md` |
 | 草稿、分发交接、发表后收尾、朋友圈转发语 | `references/publish.md` |
 | 换配色 | `references/design-tokens.md` |
@@ -104,7 +104,7 @@ $EDITOR ~/my-write-profile/brand.yaml
 
 ```bash
 python3 scripts/write.py new "文章标题" --mode essay            # 新建文章目录
-python3 scripts/write.py plan --dir <文章目录>                 # 查看材料、个人偏好和缺项
+python3 scripts/write.py plan --dir <文章目录>                 # 阅读路径、材料和缺项。仅看正文可加 --reading
 python3 scripts/write.py check --fix --dir <文章目录>           # 归一标点并查出版事故
 python3 scripts/write.py images --compress --dir <文章目录>     # 转格式、水印、压缩（--plan 可出图）
 python3 scripts/write.py bgm --dir <文章目录>                   # 主题曲与封面

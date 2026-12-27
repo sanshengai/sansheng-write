@@ -261,6 +261,8 @@ def process_article_images(
     cfg = layout_contract.settings(checks._load_meta(article_dir), profile_config.brand().get("production") or {})
     groups = cfg.get("device_groups", {})
     protected = {str((article_dir / name).resolve()) for target, refs in groups.items() for name in [target, *refs]}
+    for ref, meta in cfg.get("device_sources", {}).items():
+        protected.update(str((article_dir/name).resolve()) for name in (ref, meta.get("origin", ref)))
     for p in sorted(assets_dir.rglob("*")):
         if str(p.resolve()) in protected:
             continue

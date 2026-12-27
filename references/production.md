@@ -1,13 +1,13 @@
 # 配图与排版
 
-## 先找已有素材
+## 先看文段作用与已有材料
 
 ```bash
 W="$SKILL/scripts/write.py"
 python3 "$W" plan --dir "$D"
 ```
 
-D 是本篇目录。plan 只读源稿、作者配置、作品库和本地素材，不调用生成服务。按返回的 missing 补齐已决定要用却缺失的内容。review 留给创作者判断，candidates 只供选择，disabled 记录本篇关闭项。素材未定也能预览，未完成的明确要求不能交接。
+D 是本篇目录。plan 只读源稿、作者配置、作品库和本地素材，不调用生成服务。先看 reading 的开篇、连续正文与[文段意图](layout.md#从正文开始)，再按 missing 补齐已决定要用却缺失的内容。review 留给创作者判断，candidates 只供选择，disabled 记录本篇关闭项。素材未定也能预览，未完成的明确要求不能交接。
 
 作者的 brand.yaml 可设 production.defaults 和 production.modes.share 等模式偏好。essay 侧重观察，share 看实际使用，tutorial 看步骤，news 讲时效。visual.stylebook、visual.brief 管画风，本稿 visual 可覆盖。先看这篇需要什么，再决定标题层级、光线、画面重心和构图。封面看小图辨识度和原图层次，文内海报选具体场景，歌封和视频海报另定用途。
 
