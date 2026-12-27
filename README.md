@@ -138,6 +138,8 @@ ln -s "$(pwd)/sansheng-write" ~/.claude/skills/sansheng-write
 
 ## 多平台分发边界
 
+小红书单篇与一文多题可用 [xhs 命令](references/xhs.md) 核对来源、按篇导出离线交接单。无需社交账号。
+
 小红书、微博、X，以及公众号编辑器里的原生音视频，由独立的 `sansheng-distribute` 承接。两边只通过文件交接：`publish-manifest.json` 提供文章与素材，`wechat-spec.json` 用于公众号草稿。没装它不影响写作、排版和内置草稿。
 
 ---

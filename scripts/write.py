@@ -399,6 +399,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="sansheng-write 统一无状态 CLI")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    import xhs
+    px = sub.add_parser("xhs", help="核对单篇或一文多题的小红书计划，可另出离线交接单")
+    px.add_argument("plan")
+    px.add_argument("--history", action="append", default=[])
+    px.add_argument("--note", type=int)
+    px.add_argument("--media")
+    px.add_argument("--spec")
+    px.set_defaults(func=xhs.command)
+    sub.add_parser("xhs-root", help="只读解析作者已配置的取稿目录").set_defaults(func=xhs.output_root)
+
     p_new = sub.add_parser("new", help="按 4 档模式新建文章目录")
     p_new.add_argument("topic", help="选题名称")
     p_new.add_argument("--mode", default="essay", choices=sorted(MODE_DEFAULTS), help="文章模式")

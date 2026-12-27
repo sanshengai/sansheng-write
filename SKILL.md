@@ -1,6 +1,6 @@
 ---
 name: sansheng-write
-description: 写、改、润色或排版中文长文与公众号文章，也处理文章的标题、配图、主题曲、播客和朋友圈转发语，交付微信草稿箱、官网发布与跨平台交接包。普通短回复、代码文档、晨报或视频制作不触发。
+description: 写、改、润色或排版中文长文与公众号文章，创作或拆解小红书笔记，也处理文章的标题、配图、主题曲、播客和朋友圈转发语，交付微信草稿箱、官网发布与跨平台交接包。普通短回复、代码文档、晨报或视频制作不触发。
 metadata:
   version: "5.3.0"
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Agent, TodoWrite]
@@ -12,6 +12,7 @@ allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Agent,
 
 | 本次需要 | 开工方式 |
 |---|---|
+| 小红书单篇、一文多题、视频选段 | 按[笔记计划](references/xhs.md)选择一个问题、依据与练习，用 xhs 单独交接，跳过公众号流程 |
 | 只改标题、开头或一句话 | 读原话和相关段落，直接交付局部结果。只有需要模仿作者语气才取原声样本 |
 | 新文或大纲 | 读 [写作](references/editorial.md) 和作者的 context.md、voice-anchors.md。先理清各段作用和读者看到的证据，用 new 建稿 |
 | 改稿或核事实 | 读 [审稿](references/review.md)，保留未授权改动的部分 |

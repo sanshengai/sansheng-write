@@ -10,6 +10,8 @@
 
 ---
 
+[Xiaohongshu notes](references/xhs.md) support single or multi-angle plans, source checks and offline handoff without an account.
+
 ## How the Work Is Split
 
 **Writing belongs to the model and you.** No banned-word lists, sentence quotas or imitation manuals. Before drafting, the agent reads two files of your own: `context.md` (who you are, who you write for) and `voice-anchors.md` (a few paragraphs you actually wrote).
