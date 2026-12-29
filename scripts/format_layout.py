@@ -1971,6 +1971,10 @@ def preflight_markdown(cwd: str):
     if not md_path.exists():
         return [], []
     meta = load_article_meta(cwd) or {}
+    # 未填齐副题时先预览章题，交付仍用原始数据核对，不能把副题错配到别章。
+    import production_gate
+    if "subtitles" in production_gate.preferred(meta):
+        meta = {**meta, "part_subtitles": []}
     res = checks.check_markdown(
         md_path.read_text(encoding="utf-8"),
         article_dir=Path(cwd),
@@ -2041,11 +2045,15 @@ def run(args):
     if (args.all or args.footer or args.lead or args.h2 or getattr(args, "preview", False)) and (Path(cwd)/"定稿.md").is_file():
         import article_plan
         plan = article_plan.build(Path(cwd), meta or {})
+        if plan.get("image_errors"):
+            for error in plan["image_errors"]:
+                log("❌ " + error)
+            sys.exit(2)
         disabled = plan["disabled"]
         args.hero = plan["hero"]
         if "lead" in disabled:
             args.lead_line1 = args.lead_line2 = args.lead_subtitle = ""
-        if "subtitles" in disabled:
+        if "subtitles" in disabled or "subtitles" in plan.get("gaps", {}):
             args.part_subtitles = []
         for issue in plan["missing"]:
             log("交接待补：" + issue)
@@ -2161,6 +2169,11 @@ def run(args):
         passed = print_check_results(*check_all(html, cwd, meta=meta, plan=plan))
         if not passed:
             sys.exit(1)
+
+    if plan:
+        import production_gate
+        for note in production_gate.summary(plan):
+            log(note)
 
 
 # ===== 【第 20 节】main() CLI 入口 =====

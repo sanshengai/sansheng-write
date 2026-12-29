@@ -139,7 +139,10 @@ def audit(body, plan):
             from urllib.parse import unquote
             tags = [m[0] for m in re.finditer(r"""<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>""", body, re.I)
                     if unquote(unescape(m[1])).removeprefix("./") == image["path"]]
-            if not tags or any("border-radius:" not in t or "background:#fff" not in t for t in tags):
+            # 旧稿保留白色外底，新稿用透明背景露出 PNG 外角。
+            if not tags or any("border-radius:" not in t or not (
+                    "background:#fff" in t or "background:transparent;border:0;box-shadow:none" in t)
+                    for t in tags):
                 raise ValueError("并排图外框样式缺失：" + image["path"])
 
 

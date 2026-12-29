@@ -275,11 +275,24 @@ def check_article_dir(article_dir: Path, *, dash_style: str = "--", for_delivery
         if stale:
             msg = "定稿或排版元数据在上次排版后改过，或排版成品已改变，请重新运行 write.py render"
             (errors if for_delivery else warnings).append(f"[HTML] {msg}")
-            return {"ok": len(errors) == 0, "errors": errors, "warnings": warnings}
-        if stale is None and for_delivery:
-            warnings.append("[HTML] 旧版排版产物没有来源指纹，无法确认是否与定稿同步")
-        h_res = check_html(html_path.read_text(encoding="utf-8"))
-        errors.extend(f"[HTML] {e}" for e in h_res["errors"])
-        warnings.extend(f"[HTML] {w}" for w in h_res["warnings"])
+        else:
+            if stale is None and for_delivery:
+                warnings.append("[HTML] 旧版排版产物没有来源指纹，无法确认是否与定稿同步")
+            h_res = check_html(html_path.read_text(encoding="utf-8"))
+            errors.extend(f"[HTML] {e}" for e in h_res["errors"])
+            warnings.extend(f"[HTML] {w}" for w in h_res["warnings"])
+
+    # 交付路径通过基础检查后会复用完整计划，并区分已建稿读回。
+    # 如果这里就得停止，也要随结构错误列出本篇尚缺的约定。
+    if for_delivery and errors:
+        import production_gate as gate
+        if gate.preferred(meta):
+            import article_plan
+            try:
+                plan = article_plan.build(d, meta)
+            except (ValueError, OSError, RuntimeError) as exc:
+                errors.append(str(exc))
+            else:
+                errors.extend(gate.summary(plan))
 
     return {"ok": len(errors) == 0, "errors": errors, "warnings": warnings}

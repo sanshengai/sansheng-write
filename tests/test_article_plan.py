@@ -5,6 +5,7 @@ import re
 import sys
 
 import pytest
+from PIL import Image
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +22,7 @@ import wechat_api as wx
 def article(d, text="首段。\n\n末段。", **meta):
     folder = d / "素材"
     folder.mkdir(exist_ok=True)
-    (folder/"cover.png").write_bytes(b"cover")
+    Image.new("RGB", (280, 120)).save(folder/"cover.png")
     (d/"定稿.md").write_text(text, encoding="utf-8")
     info = {"mode": "share", "title": "海边的村庄", **meta}
     (d/"article-meta.yaml").write_text(yaml.safe_dump(info, allow_unicode=True), encoding="utf-8")
@@ -43,8 +44,10 @@ def test_long_multimedia_roundtrip(tmp_path, capfd):
     article(d, text, lead={"line1":"海岸"}, part_subtitles=["晨曦"], tail={"path":"素材/end.png", "caption":"灯火"},
             media={"theme":{"path":"素材/song.mp3", "cover":"素材/song.png"}},
             local_recommend=[{"title":"昨日", "url":"https://mp.weixin.qq.com/s/y"}])
-    for name in ("a.mp4", "b.mp4", "mv.mp4", "recover.jpg", "end.png", "song.mp3", "song.png"):
+    for name in ("a.mp4", "b.mp4", "mv.mp4", "song.mp3"):
         (d/"素材"/name).write_bytes(name.encode())
+    for name in ("recover.jpg", "end.png", "song.png"):
+        Image.new("RGB", (240, 180)).save(d/"素材"/name)
     first = render(d)
     assert render(d) == first
     assert first.count("<section") == first.count("</section>")
@@ -89,6 +92,8 @@ def test_overrides_and_existing_media(tmp_path, monkeypatch):
     plan = ap.build(d,info)
     assert not any(plan[k] for k in ["media","card","lead","recommendations","review","missing","candidates"])
     assert "隐藏" not in render(d)
+    assert write.main(["handoff", str(d)]) == 2  # 全关不能绕过作者约定
+    monkeypatch.setattr(ap.pc, "brand", lambda: {})
     assert write.main(["handoff", str(d)]) == 0
 
 
@@ -286,14 +291,18 @@ def test_devices_pixels_white_corners_and_protection(tmp_path):
         assert item["white_margin"] and item["transparent_corners"]
         with Image.open(d/item["path"]) as im:
             for ref,(x,y,w,h) in zip(groups[item["path"]],item["screens"],strict=True):
-                assert im.crop((x,y,x+w,y+h)).tobytes() == Image.open(d/ref).convert("RGBA").tobytes()
+                raw = Image.open(d/ref).convert("RGBA")
+                assert im.getpixel((x, y)) != raw.getpixel((0, 0))
+                assert im.crop((x,y+5,x+w,y+h-5)).tobytes() == raw.crop((0,5,w,h-5)).tobytes()
             for color in ("white","black"):
                 flat = Image.new("RGB",im.size,color)
                 flat.paste(im,mask=im.getchannel("A"))
-                assert flat.getpixel((0,0)) != flat.getpixel((im.width//2,0))
+                assert flat.getpixel((0,0)) == Image.new('RGB',(1,1),color).getpixel((0,0))
+                assert flat.getpixel((im.width//2,0)) == (255,255,255)
                 assert flat.getpixel((im.width//2,3)) == (255,255,255)
     body = draft._extract_body(render(d))
-    assert body.count("border:1px solid #cad0d6") == 2
+    assert "#cad0d6" not in body
+    assert body.count("background:transparent;border:0;box-shadow:none") == 2
     ap.audit(body,plan,(d/"定稿.md").read_text())
     with pytest.raises(ValueError,match="外框"):
         ap.audit(body.replace("border-radius:",""),plan,(d/"定稿.md").read_text())

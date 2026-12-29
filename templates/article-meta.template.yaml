@@ -19,6 +19,6 @@ part_subtitles: []
 # Optional media / publishing overrides
 cover: "素材/cover.png"
 source_url: ""                 # default uses brand.yaml publish.source_url_default
-components: {}                 # 继承作者偏好。单项可填 auto / prefer / true / false
+components: {}                 # 继承作者偏好。单项可填 auto / prefer / true / false，不能跳过作者约定，例外记入 waivers
 media: {}                      # 键与正文的【发布媒体:标识】对应
 podcast_cdn_url: ""

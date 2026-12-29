@@ -101,8 +101,6 @@ def _write_attempt(path: Path, record: dict[str, Any]) -> None:
 
 def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_created: bool = False) -> dict[str, Any]:
     """校验、上传并幂等创建微信公众号草稿，随后官方 draft/get 读回核验。"""
-    import yaml
-
     d = Path(article_dir).resolve()
     pc.bind_workspace(d)
 
@@ -111,17 +109,17 @@ def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_creat
     if not chk["ok"]:
         raise RuntimeError("发布前防泄底检查未通过：\n" + "\n".join(f"  - {e}" for e in chk["errors"]))
 
+    attempt_file = d / "过程记录" / "_release-attempt.json"
+    meta = checks._load_meta(d)
+    plan = ap.build(d, meta)
+    # 有历史提交时，先按原规则核对素材与指纹。只有复用同一 media_id 才是读回。
+    has_attempt = attempt_file.is_file()
+    if not has_attempt or plan["missing"]:
+        ap.require_ready(plan)
     html_path = d / "定稿.html"
     if not html_path.is_file():
         raise FileNotFoundError(f"缺少排版后的 {html_path}，请先运行 write.py render")
-    meta_path = d / "article-meta.yaml"
-    meta = yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {} if meta_path.is_file() else {}
-
-    plan = ap.build(d, meta)
-    ap.require_ready(plan)
     needs_slots = any(item["inline"] or item.get("presentation") == "native" for item in plan["media"])
-    if not dry_run and (needs_slots or meta.get("local_review_only")):
-        raise ValueError("仅供本地审阅或包含原位媒体，不能直投。原位媒体请使用 handoff")
     title = str(meta.get("title") or "").strip()
     if not title:
         raise ValueError("article-meta.yaml 缺少 title")
@@ -134,17 +132,24 @@ def publish_draft(article_dir: Path, *, dry_run: bool = False, confirm_not_creat
     content_sha = _content_digest(d, body_html, cover_path, fields)
     legacy_sha = hashlib.sha256((title + "\n" + body_html).encode("utf-8")).hexdigest()  # ≤4.0.2 的算法
 
-    attempt_file = d / "过程记录" / "_release-attempt.json"
-    attempt_file.parent.mkdir(parents=True, exist_ok=True)
     prev_attempt: dict[str, Any] = {}
     if attempt_file.is_file():
         try:
             prev_attempt = json.loads(attempt_file.read_text(encoding="utf-8"))
+            if not isinstance(prev_attempt, dict):
+                raise ValueError("提交记录不是映射")
         except (OSError, ValueError) as exc:
             raise RuntimeError(f"提交记录损坏，无法判断是否已建过草稿，请先核对草稿箱：{attempt_file}") from exc
     known = {content_sha} if prev_attempt.get("digest_version") else {content_sha, legacy_sha}
     reusable = prev_attempt.get("media_id") if prev_attempt.get("content_sha256") in known else None
 
+    if has_attempt:
+        confirmed = (isinstance(reusable, str) and bool(reusable.strip())
+                     and prev_attempt.get("status") in (None, "created"))
+        ap.require_ready(plan, readback=confirmed)
+    if not dry_run and (needs_slots or meta.get("local_review_only")):
+        raise ValueError("仅供本地审阅或包含原位媒体，不能直投。原位媒体请使用 handoff")
+    attempt_file.parent.mkdir(parents=True, exist_ok=True)
     if dry_run:
         return {
             "dry_run": True,

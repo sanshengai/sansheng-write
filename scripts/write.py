@@ -47,6 +47,7 @@ import handoff
 import image_tools
 import podcast_tools
 import profile_config as pc
+import production_gate as gate
 import works_registry as wr
 
 MODE_DEFAULTS = {
@@ -110,16 +111,18 @@ def cmd_new(args: argparse.Namespace) -> int:
 def cmd_plan(args: argparse.Namespace) -> int:
     d = _resolve_dir_arg(args)
     plan = article_plan.build(d, checks._load_meta(d))
-    result = plan
-    if args.reading:
-        result = {**plan["reading"], "missing": plan["missing"]}
+    result = dict(plan["reading"]) if args.reading else dict(plan)
+    result["missing"] = gate.issues(plan)
+    if args.reading and plan.get("preferred"):
+        result["notices"] = plan["notices"]
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
-    return 2 if plan["missing"] else 0
+    return 2 if result["missing"] else 0
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
     d = _resolve_dir_arg(args)
-    path = handoff.export_wechat_spec(d, account=args.wechat_account, verify=True)
+    record = json.loads(Path(args.readback).read_text(encoding="utf-8")) if args.readback else None
+    path = handoff.export_wechat_spec(d, account=args.wechat_account, verify=True, readback=record)
     if args.readback_template or args.readback:
         import readback
         spec = json.loads(path.read_text(encoding="utf-8"))
@@ -127,7 +130,6 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if args.readback_template:
             print(json.dumps(readback.template(spec, digest), ensure_ascii=False, indent=2))
             return 0
-        record = json.loads(Path(args.readback).read_text(encoding="utf-8"))
         if isinstance(record, dict) and ("schema" in record or "views" in record):
             report = readback.evaluate(spec, digest, record)
             print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -146,6 +148,22 @@ def cmd_check(args: argparse.Namespace) -> int:
     if args.fix:
         _fix_punctuation(d / "定稿.md")
     res = checks.check_article_dir(d, dash_style=pc.dash_style())
+    report = None
+    meta = checks._load_meta(d)
+    if (d / "定稿.md").is_file():
+        try:
+            plan = article_plan.build(d, meta)
+        except (ValueError, OSError, RuntimeError) as exc:
+            res["errors"].append(str(exc))
+        else:
+            if plan.get("preferred"):
+                report = plan
+                if args.json:
+                    res["warnings"].extend(plan["notices"])
+                    res["errors"].extend(gate.issues(plan))
+            else:
+                res["errors"].extend(plan.get("image_errors", []))
+        res["ok"] = not res["errors"] and not (report and gate.issues(report))
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
@@ -154,7 +172,10 @@ def cmd_check(args: argparse.Namespace) -> int:
         for e in res["errors"]:
             print(f"❌ {e}")
         if res["ok"]:
-            print(f"✅ 防泄底与结构检查通过（{len(res['warnings'])} 条提示）")
+            count = len(res["warnings"]) + (len(report["notices"]) if report else 0)
+            print(f"✅ 防泄底与结构检查通过（{count} 条提示）")
+        for line in gate.summary(report):
+            print(line)
     return 0 if res["ok"] else 2
 
 

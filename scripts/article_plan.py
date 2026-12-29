@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 from html import unescape
 from urllib.parse import unquote
@@ -16,6 +17,7 @@ import media_display
 import generate_recommend_html as rec
 import music_manifest
 import profile_config as pc
+import production_gate as gate
 
 MARKER = re.compile(r"【发布媒体:([a-zA-Z0-9][a-zA-Z0-9_-]{0,95})】")
 VIDEO = {".mp4", ".mov", ".m4v", ".webm"}
@@ -38,11 +40,7 @@ def sha256(path):
 
 
 def options(meta):
-    profile = pc.brand().get("production") or {}
-    mode = meta.get("mode") or "essay"
-    values = {}
-    values.update(profile.get("defaults") or {})
-    values.update((profile.get("modes") or {}).get(mode) or {})
+    values = gate.defaults(meta)
     for legacy, name in (("music_enabled", "theme"), ("podcast_enabled", "podcast")):
         if meta.get(legacy) is not None:
             values[name] = meta[legacy]
@@ -63,6 +61,13 @@ def local_path(d, ref):
     if not path.is_relative_to(d):
         raise ValueError(f"素材越出文章目录：{ref}")
     return path.relative_to(d).as_posix()
+
+
+def cover_path(d, meta):
+    cover = str(meta.get("cover") or "").strip()
+    if not cover or (cover == "素材/cover.png" and not (d/cover).is_file()):
+        cover = next((f for f in ("素材/cover.png", "素材/cover.jpg", "cover.png", "cover.jpg") if (d/f).is_file()), "")
+    return local_path(d, cover) if cover else ""
 
 
 def _theme(d, meta):
@@ -107,6 +112,49 @@ def visual_plan(meta):
         elif value is not None:
             profile[name] = value
     return profile
+
+
+def _image_errors(d, images, cover, hero, tail):
+    """已选本地文件必须能实际解码。无文件的制作待办仍由计划单独处理。"""
+    refs = [("封面", cover), ("导读图", hero), ("尾图", (tail or {}).get("path"))]
+    refs.extend(("正文图", i["path"]) for i in images)
+    checked, errors = set(), []
+    for label, ref in refs:
+        if not ref or ref.startswith(("http://", "https://", "data:")):
+            continue
+        path = d / local_path(d, ref)
+        if path in checked or not path.is_file():
+            continue
+        checked.add(path)
+        try:
+            from PIL import Image
+        except ImportError:
+            raise RuntimeError("检查本地图片需要 Pillow") from None
+        try:
+            if not path.stat().st_size:
+                errors.append(f"{label}为空文件：{ref}")
+                continue
+            with Image.open(path) as image:
+                image.verify()
+            with Image.open(path) as image:
+                image.load()
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+            errors.append(f"{label}无法解码：{ref}")
+    return errors
+
+
+def _ends_in_image(tokens, lines, images):
+    if not images:
+        return False
+    last = images[-1]
+    # 只跳过已识别且独占最后一行的图注，后面不能还有段落、链接或别的内容。
+    suffix = "\n".join(lines[last["line"]:]).strip()
+    caption = last.get("caption") and re.fullmatch(r"<(section|figcaption|small|p)\b[^>]*>.*?</\1>", suffix)
+    final = next((t for t in reversed(tokens) if t.map and t.type != "paragraph_open"
+                  and (not caption or t.map[0] < last["line"])), None)
+    return bool(final and last["line"] == final.map[0] + 1 and
+                ((final.children and final.children[-1].type == "image") or
+                 (final.type == "html_block" and re.search(r"<img\b[^>]*>(?:\s*</\w+>)*\s*$", final.content))))
 
 
 def build(d: Path, meta: dict, text: str | None = None) -> dict:
@@ -177,25 +225,24 @@ def build(d: Path, meta: dict, text: str | None = None) -> dict:
     if len(set(ids)) != len(ids) or source.count("【发布媒体:") != len(ids):
         raise ValueError("媒体标记重复或格式错误，使用唯一的英文标识")
     lead = meta.get("lead") or {}
+    if not isinstance(lead, dict):
+        raise ValueError("lead 需为映射")
     has_lead = any(lead.get(k) or meta.get("lead_"+k) for k in ("line1", "line2", "subtitle"))
-    need("lead", has_lead, "导读待拟，填写 lead 或明确关闭")
+    need("lead", has_lead, "导读待拟，请填写 lead")
     if has_lead and "lead" not in disabled:
         need("lead", lead.get("subtitle") or meta.get("lead_subtitle"), "导读副题待拟")
         need("lead", lead.get("tags") or lead.get("tag1") or meta.get("tags") or meta.get("lead_tag1"), "导读标签待选")
     if headings:
         subs = meta.get("part_subtitles") or []
-        need("subtitles", len(subs) == len(headings) and all(subs), "核对章节副题与章题的对应关系")
+        need("subtitles", isinstance(subs, list) and len(subs) == len(headings) and all(subs), "核对章节副题与章题的对应关系")
     hero = (lead.get("image") or next((f for f in files if f.startswith("素材/hero")
             and Path(f).suffix.lower() in IMAGE), "")) if "hero" not in disabled and "lead" not in disabled else ""
     if "lead" not in disabled:
         need("hero", hero, "导读配图待选")
     if hero and not (d/local_path(d, hero)).is_file():
         missing.append(f"导读图缺失：{hero}")
-    cover = meta.get("cover")
-    if not cover or (cover == "素材/cover.png" and not (d/cover).is_file()):
-        cover = next((f for f in ("素材/cover.png", "素材/cover.jpg", "cover.png", "cover.jpg") if (d/f).is_file()), "")
+    cover = cover_path(d, meta)
     if cover:
-        cover = local_path(d, cover)
         if "cover" not in disabled and not (d/cover).is_file():
             missing.append("封面缺失：" + cover)
     need("cover", cover and (d/cover).is_file(), "封面待选")
@@ -214,7 +261,10 @@ def build(d: Path, meta: dict, text: str | None = None) -> dict:
             missing.append("尾图缺失：" + tail["path"])
     if tail is None and "tail" not in disabled and find("tail", IMAGE) and not any(i["path"] == find("tail", IMAGE) for i in images):
         tail = {"path": local_path(d, find("tail", IMAGE))}
-    need("tail", tail or (images and (images[-1] not in captioned or source.rstrip().endswith(")"))), "检查收尾是否需要场景图或入口")
+    ends_in_image = _ends_in_image(tokens, lines, images)
+    need("tail", tail or ends_in_image, "检查收尾是否需要场景图或入口")
+    image_errors = _image_errors(d, images, cover, hero, tail)
+    missing.extend(image_errors)
     if not isinstance(meta.get("media") or {}, dict):
         raise ValueError("media 需为按媒体位置标识索引的映射")
     entries = dict(meta.get("media") or {})
@@ -323,7 +373,7 @@ def build(d: Path, meta: dict, text: str | None = None) -> dict:
     action = (meta.get("layout") or {}).get("action") if layout else None
     reading = reading_flow.build(source, images, emphasis, layout, slots, action=action,
                                  source_url=pc.resolve_source_url(meta) if action is not None else "")
-    return dict(reading=reading,
+    plan = dict(reading=reading,
                 options=opts, missing=missing, review=review, disabled=disabled, headings=headings,
                 subheadings=subheadings, emphasis=emphasis,
                 subtitles=[] if "subtitles" in disabled or not headings else (meta.get("part_subtitles") or []),
@@ -334,8 +384,22 @@ def build(d: Path, meta: dict, text: str | None = None) -> dict:
                 media=slots, candidates=candidates, recommendations=recent, card=card,
                 visual=visual_plan(meta))
 
+    if image_errors:
+        plan["image_errors"] = image_errors
+    gate.assess(d, meta, plan, layout, captioned, ends_in_image)
+    return plan
 
-def require_ready(plan):
+
+def require_ready(plan, *, readback=False):
+    if plan.get("preferred"):
+        if gate.issues(plan):
+            if not readback or plan["missing"]:
+                raise ValueError("\n".join(gate.summary(plan)))
+            print("⚠ 仅复核已入草稿箱的原稿，以下缺项仍禁止重新交付。", file=sys.stderr)
+            print("\n".join(gate.summary(plan)), file=sys.stderr)
+        else:
+            for note in plan["notices"]:
+                print("⚠ " + note, file=sys.stderr)
     if plan["missing"]:
         raise ValueError("交接缺项：\n" + "\n".join(plan["missing"]))
 

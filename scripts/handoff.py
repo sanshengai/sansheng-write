@@ -152,7 +152,7 @@ def export_publish_manifest(article_dir: Path, *, skip_check: bool = False) -> P
     return out_path
 
 
-def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False) -> Path:
+def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False, readback=None) -> Path:
     """导出公众号草稿的「交接合同 v1」规格；音频占位换成分发端认得的媒体标记。"""
     import yaml
 
@@ -175,7 +175,16 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
     if not title:
         raise ValueError("article-meta.yaml 缺少 title")
     plan = ap.build(d, meta)
-    ap.require_ready(plan)
+    out_dir = d / "过程记录" / "publish"
+    deps = out_dir / "images"
+    if not deps.resolve().is_relative_to(d):
+        raise ValueError("交接目录越界")
+
+    spec_path = out_dir / "wechat-spec.json"
+    # 普通 verify 和空白模板都不是已提交证据。仅同一份交接单的保存重开记录可以读回。
+    reopened = (verify and isinstance(readback, dict) and readback.get("reopened") is True
+                and spec_path.is_file() and readback.get("spec_sha256") == _sha256(spec_path))
+    ap.require_ready(plan, readback=reopened)
     permitted = {Path(row["cover"]).resolve() for row in plan["recommendations"] if row["cover"]}
     body = draft_publish._extract_body(src.read_text(encoding="utf-8"))
     assets: dict[str, dict[str, Any]] = {}
@@ -209,11 +218,6 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
                 slot[field] = item[field]
         slots.append(slot)
     ap.audit(body, plan, (d / "定稿.md").read_text(encoding="utf-8"))
-
-    out_dir = d / "过程记录" / "publish"
-    deps = out_dir / "images"
-    if not deps.resolve().is_relative_to(d):
-        raise ValueError("交接目录越界")
 
     rounded = {d / item["path"] for item in plan["images"] if item.get("transparent_corners")}
 
@@ -303,7 +307,6 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
         "layout": layout_contract.brief(plan),
         "targets": [target],
     }
-    spec_path = out_dir / "wechat-spec.json"
     if verify:
         if article.read_text(encoding="utf-8") != body + "\n":
             raise ValueError("交接正文与源稿排版不一致")
@@ -322,9 +325,24 @@ def export_wechat_spec(article_dir: Path, *, account: str, verify: bool = False)
                 for item in spec["layout"]["images"]:
                     item.pop("geometry", None)
                 print("按 5.1 旧版范围复核，逐屏及分端记录待核。", file=sys.stderr)
-        elif isinstance(stored, dict) and re.fullmatch(r"5[.]2[.]\d+", str(stored.get("producer_version"))):
+        elif isinstance(stored, dict) and re.fullmatch(r"5[.](?:2|4)[.]\d+", str(stored.get("producer_version"))):
             # 只允许版号差异，原有正文、元数据、版式和实际入口仍逐项比对。
             spec["producer_version"] = stored["producer_version"]
+        # 兼容旧单的导读提示和已转为 auto 的播客待办。正文、素材与来源记录仍逐项比对。
+        if isinstance(stored, dict) and isinstance(stored.get("layout"), dict):
+            # 原单的制图提示可能随作者配置更新。仅在有对应重开记录时沿用旧提示，
+            # 绝不替换屏幕位置、来源、图像摘要或本篇有指纹的元数据。
+            directions = stored["layout"].get("directions")
+            current = spec["layout"]["directions"]
+            if (reopened and isinstance(directions, dict) and isinstance(directions.get("devices"), str)
+                    and isinstance(current.get("devices"), str)):
+                spec["layout"]["directions"] = {**current, "devices": directions["devices"]}
+            review = stored["layout"].get("review")
+            if isinstance(review, list):
+                stored["layout"]["review"] = [
+                    "导读待拟，请填写 lead" if note == "导读待拟，填写 lead 或明确关闭" else note
+                    for note in review
+                    if not (note == "播客待选或制作" and plan["options"].get("podcast") == "auto")]
         if stored != spec:
             raise ValueError("交接单与源稿或素材不一致")
         return spec_path

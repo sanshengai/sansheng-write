@@ -116,7 +116,38 @@ def dispatch_image_plan(
     missing = [j["id"] for j in normalized_jobs if not Path(j["out"]).is_file()]
     if proc.returncode != 0 or missing:
         raise RuntimeError(f"sansheng-image 出图未完成（退出码 {proc.returncode}，缺 {missing or '无'}）：{proc.stdout.strip()[-800:]}")
+    import checks, production_gate
+    meta = checks._load_meta(article_dir)
+    if "cover" in production_gate.preferred(meta):
+        _save_cover_record(article_dir.resolve(), meta, normalized_jobs, proc.stdout)
     return {"mode": "raw-batch", "count": len(normalized_jobs), "outputs": [j["out"] for j in normalized_jobs]}
+
+
+def _save_cover_record(d, meta, jobs, stdout):
+    """只认 sb.py raw-batch 实际返回的成功项。计划、旧文件和 dry-run 不能产生回执。"""
+    import article_plan as ap
+    from production_gate import COVER_RECORD
+    cover = ap.cover_path(d, meta)
+    if not cover:
+        return
+    output = str(d / cover)
+    ids = {job["id"] for job in jobs if job["out"] == output}
+    if not ids:
+        return
+    try:
+        result = json.loads(stdout)
+    except ValueError:
+        return
+    if not isinstance(result, dict) or result.get("ok") is not True or not isinstance(result.get("items"), list):
+        return
+    for row in result["items"]:
+        if (isinstance(row, dict) and row.get("ok") is True and row.get("out") == output
+                and isinstance(row.get("id"), str) and row["id"] in ids):
+            receipt = {key: row.get(key) for key in ("id", "provider", "model", "ok")}
+            receipt.update(producer="sansheng-image", image=cover, image_sha256=ap.sha256(d/cover))
+            dest = d / ap.local_path(d, COVER_RECORD)
+            dest.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            return
 
 
 def _find_logo(profile_dir: Path) -> Path | None:
@@ -258,9 +289,13 @@ def process_article_images(
     files: list[str] = []
 
     import checks, layout_contract, profile_config
-    cfg = layout_contract.settings(checks._load_meta(article_dir), profile_config.brand().get("production") or {})
+    import article_plan, production_gate
+    article_meta = checks._load_meta(article_dir)
+    cfg = layout_contract.settings(article_meta, profile_config.brand().get("production") or {})
     groups = cfg.get("device_groups", {})
     protected = {str((article_dir / name).resolve()) for target, refs in groups.items() for name in [target, *refs]}
+    if "cover" in production_gate.preferred(article_meta):
+        protected.add(str(article_dir / article_plan.cover_path(article_dir, article_meta)))
     for ref, meta in cfg.get("device_sources", {}).items():
         protected.update(str((article_dir/name).resolve()) for name in (ref, meta.get("origin", ref)))
     for p in sorted(assets_dir.rglob("*")):

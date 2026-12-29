@@ -59,6 +59,13 @@ def build_preview_html(src_html: Path, title: str = "", out_path: Path | None = 
                 image = image.replace("max-width:100%", "width:48px;vertical-align:middle")
                 image += " " + _html.escape(slot["title"])
             fragment = fragment.replace(anchor, image + player, 1)
+    if plan:
+        import production_gate
+        notes = production_gate.summary(plan)
+        if notes:
+            # 仅展示在预览页底部，保持复制范围和微信正文干净。
+            report = "<br>".join(_html.escape(line) for line in notes)
+            tpl = tpl.replace("</main>", f'</main><aside class="phone-frame" role="alert"><strong>{report}</strong></aside>', 1)
     rendered = tpl.replace("{{TITLE}}", _html.escape(title, quote=True)).replace("<!--WECHAT_CONTENT-->", fragment)
     target = out_path or (src_html.parent / "preview.html")
     target.write_text(rendered, encoding="utf-8")
